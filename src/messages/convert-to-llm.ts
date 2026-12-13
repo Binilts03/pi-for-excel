@@ -7,6 +7,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import type { Message } from "@earendil-works/pi-ai";
 
+import { getToolOutputTruncationDetails } from "../tools/tool-details.js";
 import { effectiveRecentToolResultsToKeep } from "../context/window-budgets.js";
 import { autoContextToUserMessage } from "./auto-context.js";
 import { interruptedResponseToLlm } from "./interrupted-response.js";
@@ -79,8 +80,9 @@ export function createConvertToLlm(options: {
       }
 
       if (message.role === "toolResult" && message.toolName === "search_workbook") {
-        const { details: _details, ...modelMessage } = message;
-        normalized.push(modelMessage);
+        const { details, ...modelMessage } = message;
+        const outputTruncation = getToolOutputTruncationDetails(details);
+        normalized.push(outputTruncation ? { ...modelMessage, details: { outputTruncation } } : modelMessage);
         continue;
       }
       normalized.push(message);

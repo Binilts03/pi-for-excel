@@ -26,12 +26,16 @@ function firstText(result: { content: Array<{ type: string; text?: string }> }):
   return block.text;
 }
 
-function createHistory(settings: InMemorySettingsStore): ReturnType<typeof createWorkbookHistoryTool> {
-  const log = new WorkbookRecoveryLog({
+function createRecoveryLog(settings: InMemorySettingsStore): WorkbookRecoveryLog {
+  return new WorkbookRecoveryLog({
     getStore: () => Promise.resolve(settings.recovery),
     getWorkbookContext: () => Promise.resolve(workbook),
     applySnapshot: () => Promise.resolve({ values: [[1]], formulas: [[1]] }),
   });
+}
+
+function createHistory(settings: InMemorySettingsStore): ReturnType<typeof createWorkbookHistoryTool> {
+  const log = createRecoveryLog(settings);
   return createWorkbookHistoryTool({
     getRecoveryLog: () => log,
     appendAuditEntry: () => Promise.resolve(),
@@ -208,7 +212,7 @@ void test("a completed sheet duplicate stays successful when backup inspection f
   assert.equal(copiesCreated, 1);
 });
 
-void test("restoring a deleted row reinserts its captured values", async () => {
+void test("a deleted row is only restored after an explicit Backups review", async () => {
   const settings = createInMemorySettingsStore();
   await storeDeletedRow(settings, "deleted-row", {
     address: "A5:B5",
@@ -257,7 +261,11 @@ void test("restoring a deleted row reinserts its captured values", async () => {
     snapshot_id: "deleted-row",
   }));
 
-  assert.match(firstText(result), /^✅ Restored backup/u);
+  assert.equal(result.isError, true);
+  assert.equal(result.details.error, "comparison_unavailable");
+  assert.equal(insertedRows, 0);
+  const restored = await withExcel(context, () => createRecoveryLog(settings).restore("deleted-row"));
+  assert.equal(restored.restoredSnapshotId, "deleted-row");
   assert.equal(insertedRows, 1);
   assert.deepEqual(restoredValues, [[10, 20]]);
 });

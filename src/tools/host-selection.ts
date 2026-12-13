@@ -12,7 +12,7 @@ import {
 
 import type { ApprovalPrecheck, StopReporting } from "./with-workbook-coordinator.js";
 
-export type AnyHostSelectableTool = AgentTool<TSchema, unknown> & ApprovalPrecheck<TSchema, unknown> & StopReporting;
+export type AnyHostSelectableTool = AgentTool<TSchema, unknown>;
 
 const WPS_SUPPORTED_LOCAL_CORE_TOOL_NAMES = new Set<CoreToolName>([
   "instructions",
@@ -45,7 +45,7 @@ export function selectCoreToolForHost(
         alwaysCheckBeforeApproval: _officeAlwaysCheck,
         reportsStop: _officeReportsStop,
         ...metadata
-      } = tool;
+      } = tool as AnyHostSelectableTool & ApprovalPrecheck<TSchema, unknown> & StopReporting;
       return { ...metadata, execute: executeOverride };
     }
 
