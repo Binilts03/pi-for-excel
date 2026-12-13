@@ -62,3 +62,47 @@ void test("wide search context stays readable and scrolls inside its tool card",
     await opened.finish();
   }
 });
+
+void test("structured preview initially centers the matched cell and discloses full values by keyboard", async () => {
+  const { page, finish } = await openTaskpane(env, { viewport: { width: 335, height: 720 }, clientId: "ui-search-match-center" });
+  try {
+    const long = "Synthetic long value\nsecond line <not markup>";
+    await page.evaluate((long) => {
+      const preview = {
+        sheet: "Model", firstCol: 0, firstRow: 12, matchRow: 10, matchCol: 10,
+        rows: Array.from({ length: 21 }, (_, r) => Array.from({ length: 21 }, (_, c) => r === 10 && c === 10
+          ? {text: "Synthetic long value…", full: long} : {text: "something"})),
+      };
+      const sidebar = document.querySelector("pi-sidebar");
+      sidebar.agent.state.messages.push(
+        { role: "assistant", content: [{ type: "toolCall", id: "search-center", name: "search_workbook", arguments: {query: "Synthetic", context_rows: 10} }], api: "openai-responses", provider: "openai", model: "fixture", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse", timestamp: 1 },
+        { role: "toolResult", toolCallId: "search-center", toolName: "search_workbook", content: [{ type: "text", text: '**1 match(es)** for "Synthetic":' }], details: {kind: "search_workbook", summary: "1 result", previews: [preview]}, isError: false, timestamp: 2 },
+      );
+      sidebar.syncFromAgent();
+    }, long);
+
+    const result = page.locator('.pi-turn-row[data-tool-name="search_workbook"]');
+    await result.locator(".pi-turn-row__line").click();
+    const match = result.getByRole("button", { name: "Show full value at Model!K22" });
+    await match.waitFor();
+    assert.ok(await match.evaluate((button) => {
+      const scroller = button.closest(".pi-md-table-wrap");
+      if (!scroller) return false;
+      const a = button.getBoundingClientRect();
+      const b = scroller.getBoundingClientRect();
+      return scroller.scrollLeft > 0 && scroller.scrollTop > 0
+        && Math.abs((a.left + a.right - b.left - b.right) / 2) < 12
+        && Math.abs((a.top + a.bottom - b.top - b.bottom) / 2) < 12;
+    }));
+    await match.focus();
+    await match.press("Enter");
+    const value = page.getByRole("textbox", { name: "Model!K22" });
+    assert.equal(await value.inputValue(), long);
+    await value.press("Escape");
+    await page.keyboard.press("Escape");
+    await value.waitFor({ state: "hidden" });
+    assert.equal(await match.evaluate((el) => document.activeElement === el), true);
+  } finally {
+    await finish();
+  }
+});

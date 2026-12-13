@@ -65,6 +65,21 @@
   z-index: 2;
 }
 
+.pi-search-preview td.pi-search-preview__match {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.pi-search-preview__value {
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
 .pi-tool-card__plain-text {
   font-family: var(--font-sans);
   font-size: var(--text-sm);

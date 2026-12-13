@@ -10,6 +10,7 @@ import {
 } from "../excel/helpers.js";
 import { getErrorMessage } from "../utils/errors.js";
 import { escapeMarkdownCell } from "../utils/format.js";
+import type { SearchPreview, SearchWorkbookDetails } from "./tool-details.js";
 
 const schema = Type.Object({
   query: Type.String({
@@ -70,6 +71,7 @@ interface SearchMatch {
   value: LoadedSearchCell;
   formula?: string;
   context?: string;
+  preview?: SearchPreview;
 }
 
 interface SearchRangeOptions {
@@ -83,6 +85,7 @@ interface SearchRangeOptions {
   queryLower: string;
   regex?: RegExp;
   contextRows: number;
+  previewBudget: { count: number; fullChars: number };
   offset: number;
   matchesBeforeRange: number;
   resultCapacity: number;
@@ -99,44 +102,49 @@ function searchableValue(value: LoadedSearchCell): string | null {
   return typeof value === "string" ? value : String(value);
 }
 
-function contextCellText(value: LoadedSearchCell): string {
-  const text = searchableValue(value) ?? "";
-  const bounded = text.length > 20 ? `${text.substring(0, 20)}…` : text;
-  return escapeMarkdownCell(bounded);
-}
-
 function buildContextPreview(
-  values: SearchCellValue[][],
-  start: { col: number; row: number },
+  options: SearchRangeOptions,
   matchRow: number,
   matchColumn: number,
-  contextRows: number,
-): string {
+): { text: string; preview?: SearchPreview } {
+  const { values, start, contextRows, previewBudget, sheetName } = options;
   const rowStart = Math.max(0, matchRow - contextRows);
   const rowEnd = Math.min(values.length - 1, matchRow + contextRows);
   const columnStart = Math.max(0, matchColumn - 10);
-  const firstValueRow = values[0] ?? [];
-  const columnEnd = Math.min(firstValueRow.length - 1, matchColumn + 10);
+  const columnEnd = Math.min((values[0]?.length ?? 0) - 1, matchColumn + 10);
+  const includePreview = previewBudget.count < 20;
+  const preview: SearchPreview = {
+    sheet: sheetName, firstCol: start.col + columnStart, firstRow: start.row + rowStart,
+    matchRow: matchRow - rowStart, matchCol: matchColumn - columnStart, rows: [],
+  };
 
-  const lines: string[] = [];
   const header = [""];
-  for (let column = columnStart; column <= columnEnd; column += 1) {
-    header.push(colToLetter(start.col + column));
-  }
-  lines.push(`| ${header.join(" | ")} |`);
-  lines.push(`|${header.map(() => "---").join("|")}|`);
+  for (let column = columnStart; column <= columnEnd; column++) header.push(colToLetter(start.col + column));
+  const lines = [`| ${header.join(" | ")} |`, `|${header.map(() => "---").join("|")}|`];
 
-  for (let row = rowStart; row <= rowEnd; row += 1) {
+  for (let row = rowStart; row <= rowEnd; row++) {
     const cells = [String(start.row + row)];
-    const contextRow = values[row] ?? [];
-    for (let column = columnStart; column <= columnEnd; column += 1) {
-      cells.push(contextCellText(contextRow[column]));
+    const previewRow: SearchPreview["rows"][number] = [];
+    for (let column = columnStart; column <= columnEnd; column++) {
+      const value = searchableValue(values[row]?.[column]) ?? "";
+      const clipped = value.length > 20;
+      const text = clipped ? `${value.substring(0, 20)}…` : value;
+      cells.push(escapeMarkdownCell(text));
+      if (includePreview) {
+        if (clipped && value.length <= Math.min(32_767, previewBudget.fullChars)) {
+          previewBudget.fullChars -= value.length;
+          previewRow.push({ text, full: value });
+        } else {
+          previewRow.push({ text });
+        }
+      }
     }
-    const marker = row === matchRow ? " ◀" : "";
-    lines.push(`| ${cells.join(" | ")} |${marker}`);
+    if (includePreview) preview.rows.push(previewRow);
+    lines.push(`| ${cells.join(" | ")} |${row === matchRow ? " ◀" : ""}`);
   }
 
-  return lines.map((line) => `  ${line}`).join("\n");
+  if (includePreview) previewBudget.count++;
+  return { text: lines.map((line) => `  ${line}`).join("\n"), ...(includePreview ? { preview } : {}) };
 }
 
 function searchLoadedRange(options: SearchRangeOptions): SearchRangeResult {
@@ -174,13 +182,9 @@ function searchLoadedRange(options: SearchRangeOptions): SearchRangeResult {
       };
 
       if (options.contextRows > 0) {
-        match.context = buildContextPreview(
-          options.values,
-          options.start,
-          row,
-          column,
-          options.contextRows,
-        );
+        const preview = buildContextPreview(options, row, column);
+        match.context = preview.text;
+        if (preview.preview) match.preview = preview.preview;
       }
 
       matches.push(match);
@@ -190,7 +194,7 @@ function searchLoadedRange(options: SearchRangeOptions): SearchRangeResult {
   return { matches, totalMatches, hasMore: false };
 }
 
-function renderSearchMatches(matches: SearchMatch[], query: string, hasMore: boolean, offset: number): string {
+function renderSearchMatches(matches: SearchMatch[], query: string, hasMore: boolean, offset: number, includeContext = true): string {
   const lines: string[] = [];
   const limitNote = hasMore ? " (limit reached)" : "";
   const offsetNote = offset > 0 ? ` (offset ${offset})` : "";
@@ -205,7 +209,7 @@ function renderSearchMatches(matches: SearchMatch[], query: string, hasMore: boo
     const value = raw.replace(/\r\n|\r|\n/gu, "\\n");
     const formula = match.formula ? ` ← ${match.formula}` : "";
     lines.push(`- **${address}**: ${value}${formula}`);
-    if (match.context) lines.push(match.context);
+    if (includeContext && match.context) lines.push(match.context);
   }
 
   return lines.join("\n");
@@ -224,7 +228,7 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
     execute: async (
       _toolCallId: string,
       params: Params,
-    ): Promise<AgentToolResult<undefined>> => {
+    ): Promise<AgentToolResult<SearchWorkbookDetails | undefined>> => {
       try {
         const maxResults = Math.max(params.max_results || 20, 1);
         const offset = Math.max(params.offset || 0, 0);
@@ -246,6 +250,7 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
           }
         }
 
+        const previewBudget = { count: 0, fullChars: 65_536 };
         const result = await excelRun(async (context) => {
           const allMatches: SearchMatch[] = [];
           let totalMatches = 0;
@@ -312,11 +317,12 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
                 queryLower,
                 ...(regex !== undefined ? { regex } : {}),
                 contextRows,
+                previewBudget,
                 offset,
                 matchesBeforeRange: totalMatches,
                 resultCapacity: maxResults - allMatches.length,
               };
-              const probe = searchLoadedRange({ ...window, values: searched, formulas: searched });
+              const probe = searchLoadedRange({ ...window, contextRows: 0, values: searched, formulas: searched });
               let rangeResult = probe;
               if (probe.totalMatches > totalMatches) {
                 chunk.load(searchFormulas ? "values" : "formulas");
@@ -359,9 +365,15 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
           };
         }
 
+        const previews = matches.flatMap((match) => match.preview ? [match.preview] : []);
         return {
           content: [{ type: "text", text: renderSearchMatches(matches, params.query, hasMore, offset) + stoppedNote }],
-          details: undefined,
+          details: previews.length === 0 ? undefined : {
+            kind: "search_workbook",
+            summary: renderSearchMatches(matches, params.query, hasMore, offset, false) + stoppedNote
+              + (matches.length > previews.length ? "\n\nShowing context tables for the first 20 matches." : ""),
+            previews,
+          },
         };
       } catch (e) {
         return {

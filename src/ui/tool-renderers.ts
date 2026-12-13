@@ -28,6 +28,7 @@ import {
 } from "../audit/change-explanation.js";
 import { computeRangeAddress, parseRangeRef } from "../excel/helpers.js";
 import { renderCsvTable } from "./render-csv-table.js";
+import { renderSearchPreviews } from "./render-search-previews.js";
 import { renderDepTree } from "./render-dep-tree.js";
 
 type SupportedToolName = UiToolName;
@@ -1138,6 +1139,8 @@ export function renderToolCardBody(
           ? formulaExplanation
           : csvTable !== null
           ? csvTable
+          : toolName === "search_workbook" && details?.kind === "search_workbook"
+          ? renderSearchPreviews(details)
           : depTree !== null
           ? depTree
           : isEchoResult(toolName, text)

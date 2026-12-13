@@ -78,6 +78,11 @@ export function createConvertToLlm(options: {
         continue;
       }
 
+      if (message.role === "toolResult" && message.toolName === "search_workbook") {
+        const { details: _details, ...modelMessage } = message;
+        normalized.push(modelMessage);
+        continue;
+      }
       normalized.push(message);
     }
 

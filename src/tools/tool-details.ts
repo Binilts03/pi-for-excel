@@ -229,6 +229,30 @@ export const readRangeCsvDetailsSchema = Type.Object({
 
 export type ReadRangeCsvDetails = Static<typeof readRangeCsvDetailsSchema>;
 
+const searchPreviewCellSchema = Type.Object({
+  text: Type.String({ maxLength: 21 }),
+  full: Type.Optional(Type.String({ maxLength: 32_767 })),
+});
+
+const searchPreviewSchema = Type.Object({
+  sheet: Type.String(),
+  firstCol: Type.Integer({ minimum: 0 }),
+  firstRow: Type.Integer({ minimum: 1 }),
+  matchRow: Type.Integer({ minimum: 0, maximum: 20 }),
+  matchCol: Type.Integer({ minimum: 0, maximum: 20 }),
+  rows: Type.Array(Type.Array(searchPreviewCellSchema, { maxItems: 21 }), { maxItems: 21 }),
+});
+
+const searchWorkbookDetailsSchema = Type.Object({
+  kind: Type.Literal("search_workbook"),
+  summary: Type.String(),
+  previews: Type.Array(searchPreviewSchema, { maxItems: 20 }),
+});
+
+export type SearchWorkbookDetails = Static<typeof searchWorkbookDetailsSchema>;
+export type SearchPreview = Static<typeof searchPreviewSchema>;
+
+
 const bridgeGateReasonSchema = StringEnum(["missing_bridge_url", "invalid_bridge_url", "bridge_unreachable"]);
 
 export type BridgeGateReason = Static<typeof bridgeGateReasonSchema>;
@@ -561,6 +585,7 @@ const toolDetailsSchemasByKind = {
   trace_dependencies: traceDependenciesDetailsSchema,
   explain_formula: explainFormulaDetailsSchema,
   read_range_csv: readRangeCsvDetailsSchema,
+  search_workbook: searchWorkbookDetailsSchema,
   tmux_bridge: tmuxBridgeDetailsSchema,
   python_bridge: pythonBridgeDetailsSchema,
   libreoffice_bridge: libreOfficeBridgeDetailsSchema,

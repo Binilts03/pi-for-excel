@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { createConvertToLlm } from "../src/messages/convert-to-llm.ts";
 import { parseCell, parseRangeRef } from "../src/excel/helpers.ts";
 import { createSearchWorkbookTool } from "../src/tools/search-workbook.ts";
+import { decodeToolDetailsOfKind } from "../src/tools/tool-details.ts";
 
 interface SearchSheetFixture {
   name: string;
@@ -245,4 +247,38 @@ void test("search names the existing sheets when the requested sheet does not ex
   ], () => createSearchWorkbookTool().execute("search-missing-sheet", { query: "x", sheet: "Dta" }));
 
   assert.match(firstText(result), /Sheet "Dta" not found\. Sheets in this workbook: "Data"/u);
+});
+
+void test("search sends clipped context text to the model and keeps a bounded full value for the preview", async () => {
+  const value = "Synthetic invoice narrative with its complete multiline value\nsecond line";
+  const result = await withSearchWorkbook([{name: "Data", address: "Data!B4:D5", values: [
+    [0, "match", value], [false, "", ""],
+  ]}], () => createSearchWorkbookTool().execute("inspect-context", {query: "match", context_rows: 1}));
+
+  assert.doesNotMatch(firstText(result), /complete multiline value/);
+  const details = decodeToolDetailsOfKind(result.details, "search_workbook");
+  const converted = createConvertToLlm()([{
+    role: "toolResult", toolCallId: "search", toolName: "search_workbook", timestamp: 1,
+    content: result.content, details, isError: false,
+  }]);
+  assert.doesNotMatch(JSON.stringify(converted), /complete multiline value|"previews"/);
+  assert.deepEqual(details?.previews[0], {
+    sheet: "Data", firstCol: 1, firstRow: 4, matchRow: 0, matchCol: 1, rows: [
+      [{text: "0"}, {text: "match"}, {text: "Synthetic invoice na…", full: value}],
+      [{text: "false"}, {text: ""}, {text: ""}],
+    ],
+  });
+});
+
+
+void test("search keeps the preview budget bounded and preserves clipped text when full snapshots do not fit", async () => {
+  const long = "a".repeat(30_000);
+  const result = await withSearchWorkbook([{name: "Data", address: "Data!A1:D1", values: [
+    ["match", long, long, long],
+  ]}], () => createSearchWorkbookTool().execute("bounded-context", {query: "match", context_rows: 1}));
+  const row = decodeToolDetailsOfKind(result.details, "search_workbook")?.previews[0]?.rows[0];
+  assert.equal(row?.[1]?.full?.length, 30_000);
+  assert.equal(row?.[2]?.full?.length, 30_000);
+  assert.equal(row?.[3]?.full, undefined);
+  assert.equal(row?.[3]?.text, "aaaaaaaaaaaaaaaaaaaa…");
 });
