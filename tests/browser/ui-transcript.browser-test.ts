@@ -133,6 +133,37 @@ async function seedRestoredTurn(page: Page): Promise<void> {
   await page.locator("turn-group").waitFor({ state: "attached" });
 }
 
+void test("a failed worksheet edit keeps its outcome and next step visible after the assistant replies", async () => {
+  const { page, finish } = await openTaskpane(env, { viewport: { width: 335, height: 720 }, clientId: "ui-transcript-workbook-failure" });
+  try {
+    await page.evaluate(() => {
+      const sidebar = document.querySelector("pi-sidebar");
+      const toolCall = { type: "toolCall", id: "stale-write", name: "write_cells", arguments: { start_cell: "Sheet1!A1", values: [[10]] } };
+      const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+      const fixture = { role: "assistant", api: "openai-responses", provider: "openai", model: "fixture", usage };
+      sidebar.agent.state.messages.push(
+        { ...fixture, content: [toolCall], stopReason: "toolUse", timestamp: 1000 },
+        {
+          role: "toolResult", toolCallId: toolCall.id, toolName: toolCall.name, isError: true, timestamp: 1001,
+          content: [{ type: "text", text: "Cells changed after review. Nothing was written to Sheet1!A1. Request a new preview." }],
+        },
+        { ...fixture, content: [{ type: "text", text: "I've finished reviewing the change." }], stopReason: "stop", timestamp: 1002 },
+      );
+      sidebar.syncFromAgent();
+    });
+    const reason = page.locator(".pi-turn-row__reason");
+    const header = page.locator(".pi-turn__header");
+    await reason.waitFor({ timeout: 2000 });
+    assert.match(await reason.innerText(), /Nothing was written to Sheet1!A1\. Request a new preview/);
+    await header.click();
+    assert.equal(await reason.isVisible(), false, "users can still collapse the details");
+    await header.click();
+    await reason.waitFor({ state: "visible" });
+  } finally {
+    await finish();
+  }
+});
+
 async function readDetails(page: Page): Promise<{ openBodies: number; groupExpanded: string | null; thinkingExpanded: string | null }> {
   return page.evaluate(() => ({
     openBodies: document.querySelectorAll(".pi-turn-row__detail").length,
@@ -204,8 +235,8 @@ void test("inline approvals stay visible when collapsed, and fall back unanswere
     await approval.waitFor({ state: "visible" });
     assert.equal(await header.getAttribute("aria-expanded"), "true");
     assert.equal(await page.locator(".pi-turn__title").innerText(), "Waiting for approval");
-    await header.click();
-    await approval.waitFor({ state: "visible" });
+    assert.equal(await header.isDisabled(), true, "a pending review is not collapsible");
+    assert.equal(await header.locator(".pi-turn__chevron").count(), 0);
 
     await page.locator(".pi-session-tabs__new").click();
     const dialog = page.locator("#pi-tool-approval-overlay");
@@ -339,7 +370,7 @@ void test("failed rows show the model's error, and successful rows keep one resu
   const { page } = opened;
   try {
     const group = page.locator('[data-gallery="turn-group"] turn-group').nth(1);
-    await group.locator(".pi-turn__header").click();
+    await group.locator(".pi-turn__header[aria-expanded=true]").waitFor();
     const failed = group.locator('.pi-turn-row[data-state="failed"]');
     assert.equal(await failed.locator(".pi-turn-row__sentence").innerText(), "Could not fill 'Cash Flow'!D12:L12");
     assert.equal(await failed.locator(".pi-turn-row__reason").innerText(), "Inputs!C6 no longer exists, so the formula returns #REF!.");

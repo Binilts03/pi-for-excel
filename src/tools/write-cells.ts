@@ -181,7 +181,7 @@ export function createWriteCellsTool(
   ): Promise<AgentToolResult<WriteCellsDetails>> => {
     const fullAddr = qualifiedAddress(outcome.inspection.sheetName, blockAddress(block));
     const blockedResult = outcome.kind === "obstacle"
-      ? errorResult(`⛔ **Write blocked** — nothing was written to ${fullAddr}.\n\n${outcome.reason}`, {
+      ? errorResult(`⛔ **Write blocked** — nothing was written to ${fullAddr}. ${outcome.reason}`, {
         kind: "write_cells", blocked: true, address: fullAddr,
       })
       : outcome.kind === "occupied"

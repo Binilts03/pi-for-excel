@@ -27,7 +27,11 @@ turn-group {
   cursor: pointer;
 }
 
-.pi-turn__header:hover {
+.pi-turn__header:disabled {
+  cursor: default;
+}
+
+.pi-turn__header:not(:disabled):hover {
   background: var(--surface-2);
 }
 

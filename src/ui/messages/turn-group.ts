@@ -72,7 +72,7 @@ export class TurnGroup extends LitElement {
     const state = waiting ? "waiting" : model.endedAt === null ? "live" : "done";
     const seconds = Math.max(0, Math.round(((model.endedAt ?? Date.now()) - model.startedAt) / 1000));
     const elapsed = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-    const expanded = waiting || isDisclosureExpanded(model.key, !model.answerStarted);
+    const expanded = waiting || isDisclosureExpanded(model.key, !model.answerStarted || failed > 0);
 
     const title = state === "waiting" ? t("turn.waiting")
       : state === "live" ? t("turn.working")
@@ -84,6 +84,7 @@ export class TurnGroup extends LitElement {
           type="button"
           class="pi-turn__header"
           aria-expanded=${expanded ? "true" : "false"}
+          ?disabled=${waiting}
           @click=${() => setDisclosureExpanded(model.key, !expanded)}
         >
           <span class="pi-turn__stack" aria-hidden="true">
@@ -94,7 +95,7 @@ export class TurnGroup extends LitElement {
           ${failed > 0
             ? html`<span class="pi-turn__failed">${icon(AlertTriangle, "xs")}${t("turn.failedCount", { count: failed })}</span>`
             : state === "live" ? html`<span class="pi-turn__elapsed">${elapsed}</span>` : nothing}
-          <span class="pi-turn__chevron" aria-hidden="true">${icon(expanded ? ChevronUp : ChevronDown, "sm")}</span>
+          ${waiting ? nothing : html`<span class="pi-turn__chevron" aria-hidden="true">${icon(expanded ? ChevronUp : ChevronDown, "sm")}</span>`}
         </button>
         ${expanded ? html`<div class="pi-turn__rows">${model.steps.map((step) =>
           step.type === "tool" ? this._renderToolRow(step) : this._renderNote(step))}</div>` : nothing}

@@ -95,7 +95,7 @@ function refusedFill(inspection: WriteTargetInspection, block: WriteBlock, allow
 async function reportRefusedFill(toolCallId: string, outcome: RefusedFill): Promise<AgentToolResult<FillFormulaDetails>> {
   const fullAddr = qualifiedAddress(outcome.inspection.sheetName, blockAddress(outcome.block));
   const text = outcome.kind === "obstacle"
-    ? `⛔ **Fill blocked** — nothing was written to ${fullAddr}.\n\n${outcome.reason}`
+    ? `⛔ **Fill blocked** — nothing was written to ${fullAddr}. ${outcome.reason}`
     : outcome.kind === "occupied"
       ? `⛔ **Fill blocked** — ${fullAddr} contains ${outcome.inspection.occupiedCount} non-empty cell(s); nothing was written.\n\n` +
         "If the user asked to replace them, retry with `allow_overwrite: true`; otherwise ask the user first."
