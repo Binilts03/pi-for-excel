@@ -13,6 +13,8 @@ interface SearchSheetFixture {
   values: unknown[][];
   formulas?: unknown[][];
   maxCellsPerLoad?: number;
+  maxFormulaCellsPerLoad?: number;
+  formulaColumns?: number[];
 }
 
 function firstText(result: { content: Array<{ type: string; text?: string }> }): string {
@@ -43,7 +45,13 @@ async function withSearchWorkbook<T>(
         columnCount,
         load: (_properties: string) => undefined,
       }),
-      getRangeByIndexes: (rowIndex: number, _columnIndex: number, rowCount: number, chunkColumns: number) => {
+      getRange: (address: string) => {
+        const [a = "A1", b = a] = address.split(":");
+        const first = parseCell(a);
+        const end = parseCell(b);
+        return { rowIndex: first.row - 1, columnIndex: first.col, rowCount: end.row - first.row + 1, columnCount: end.col - first.col + 1, load() {} };
+      },
+      getRangeByIndexes: (rowIndex: number, firstCol: number, rowCount: number, chunkColumns: number) => {
         const from = rowIndex - (start.row - 1);
         if (fixture.maxCellsPerLoad !== undefined && rowCount * chunkColumns > fixture.maxCellsPerLoad) {
           const error = new Error("The response payload size has exceeded the limit.");
@@ -53,10 +61,24 @@ async function withSearchWorkbook<T>(
             get formulas(): never { throw error; },
           };
         }
+        const offset = firstCol - start.col;
+        const formulaRows = formulas.slice(from, from + rowCount);
+        const slice = <T>(rows: T[][]): T[][] => offset === 0 && chunkColumns === columnCount
+          ? rows : rows.map((row) => row.slice(offset, offset + chunkColumns));
         return {
-          values: fixture.values.slice(from, from + rowCount),
-          formulas: formulas.slice(from, from + rowCount),
-          load: (_properties: string) => undefined,
+          values: slice(fixture.values.slice(from, from + rowCount)),
+          formulas: slice(formulaRows),
+          load: (properties: string) => {
+            if (properties === "formulas" && rowCount * chunkColumns > (fixture.maxFormulaCellsPerLoad ?? Infinity)) {
+              pendingError = new Error("The response payload size has exceeded the limit.");
+            }
+          },
+          getSpecialCellsOrNullObject: () => {
+            const items = formulaRows.flatMap((line, r) => line.flatMap((value, c) =>
+              typeof value === "string" && value.startsWith("=") && (!fixture.formulaColumns || fixture.formulaColumns.includes(c))
+                ? [{rowIndex: rowIndex + r, columnIndex: start.col + c, rowCount: 1, columnCount: 1}] : []));
+            return {isNullObject: items.length === 0, areas: {load() {}, items}};
+          },
         };
       },
     };
@@ -281,4 +303,24 @@ void test("search keeps the preview budget bounded and preserves clipped text wh
   assert.equal(row?.[2]?.full?.length, 30_000);
   assert.equal(row?.[3]?.full, undefined);
   assert.equal(row?.[3]?.text, "aaaaaaaaaaaaaaaaaaaa…");
+});
+
+void test("formula search excludes text starting with equals", async () => {
+  const result = await withSearchWorkbook([{name:"Data",address:"Data!A1:B1",values:[["=Label",2]],formulas:[["=Label","=1+1"]],formulaColumns:[1]}],
+    () => createSearchWorkbookTool().execute("review", {query:"Label",search_formulas:true}));
+  assert.match(firstText(result), /^No matches/u);
+});
+
+void test("search restricts to the requested remaining rectangle", async () => {
+  const result = await withSearchWorkbook([{name:"Data",address:"Data!A1:B3",values:[["hit","hit"],["hit","hit"],["hit","hit"]]}],
+    () => createSearchWorkbookTool().execute("review", {query:"hit",sheet:"Data",range:"B2:B3"}));
+  assert.match(firstText(result), /2 match/);
+  assert.match(firstText(result), /Data!B2/);
+  assert.doesNotMatch(firstText(result), /Data!A|Data!B1/);
+});
+
+void test("secondary formula payload errors retry without skipping matches", async () => {
+  const result = await withSearchWorkbook([{name:"Data",address:"Data!A1:A10",values:Array.from({length:10},(_,i)=>[i===9?"hit":"other"]),maxFormulaCellsPerLoad:3}],
+    () => createSearchWorkbookTool().execute("review", {query:"hit"}));
+  assert.match(firstText(result), /Data!A10/);
 });

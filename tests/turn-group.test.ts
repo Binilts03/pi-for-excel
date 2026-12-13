@@ -209,3 +209,22 @@ void test("approval buttons name the action, falling back for extension tools", 
   assert.equal(toolActionVerb("write_cells", { start_cell: "A1", values: [[1]] }), "Write");
   assert.equal(toolActionVerb("sum_rows", {}), null);
 });
+
+void test("completed search previews are validated once across streaming transcript updates", () => {
+  let gridReads = 0;
+  const details = {
+    kind: "search_workbook", summary: "search",
+    previews: [{
+      sheet: "Data", firstCol: 0, firstRow: 1, matchRow: 0, matchCol: 0,
+      get rows() { gridReads++; return [[{ text: "needle" }]]; },
+    }],
+  };
+  const toolCall = { ...call("search", "A1"), name: "search_workbook" };
+  const toolResult = result("search", "matches", 3, { toolName: "search_workbook", details });
+  const messages: AgentMessage[] = [assistant(2, [toolCall]), toolResult];
+  build(messages, { running: true, streaming: assistant(4, [{ type: "text", text: "A" }]) });
+  const initialReads = gridReads;
+  assert.ok(initialReads > 0);
+  build(messages, { running: true, streaming: assistant(4, [{ type: "text", text: "Answer" }]) });
+  assert.equal(gridReads, initialReads);
+});

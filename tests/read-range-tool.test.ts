@@ -178,7 +178,7 @@ void test("a whole-column read of a 200k-row sheet returns the first page and na
   assert.doesNotMatch(text, /payload/u);
   assert.match(text, /^\*\*Big!A1:A500\*\* \(500×1\)/u);
   assert.match(text, /clipped to the data: A1:A200001/u);
-  assert.match(text, /Next page: read_range "Big!A501:A1000"/u);
+  assert.match(text, /Next page: read_range "Big!A501:A200001"/u);
   assert.match(text, /\| 500 \| 4990 \|/u);
   assert.doesNotMatch(text, /\| 501 \|/u);
 });
@@ -187,7 +187,7 @@ void test("a large rectangular read pages by rows and keeps every column", async
   const text = await readRange([bigSheet], { range: "Big!A1:E50001" });
 
   assert.match(text, /^\*\*Big!A1:E500\*\* \(500×5\)/u);
-  assert.match(text, /Next page: read_range "Big!A501:E1000"/u);
+  assert.match(text, /Next page: read_range "Big!A501:E50001"/u);
 });
 
 void test("cells read as displayed, keep the stored value when the display hides it, and stay inside the grid", async () => {
@@ -282,4 +282,13 @@ void test("reads flag numbers stored as text and give exact column sums for long
     },
   }], { range: "Big!A1:C500", mode: "csv" });
   assert.match(page, /Column sums on this page \(numbers only\): A 4,464 \(499 numbers\), C 12,475 \(499 numbers\)\./u);
+});
+
+void test("continuations partition a wide read without gaps and retain the endpoint", async () => {
+  const sheets = [{ name: "Data", dense: { rows: 60, columns: 101, value: (r: number, c: number) => r * 101 + c } }];
+  const first = await readRange(sheets, { range: "Data!A1:CW60" });
+  assert.match(first, /Next page: read_range "Data!A26:CV60"/u);
+  assert.match(first, /Next columns: read_range "Data!CW1:CW60"/u);
+  const second = await readRange(sheets, { range: "Data!A26:CV60" });
+  assert.match(second, /Next page: read_range "Data!A51:CV60"/u);
 });

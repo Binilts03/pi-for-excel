@@ -29,6 +29,7 @@ function formulaCellAddresses(address: string, limit: number): string[] {
 }
 
 const schema = Type.Object({
+  range: Type.Optional(Type.String({ description: "Unqualified A1 range on the named sheet, for formula_patterns analysis only." })),
   analysis: Type.Optional(Type.Literal("formula_patterns", { description: "Scan a bounded portion of the named Excel sheet for repeated runs and possible interruptions." })),
   sheet: Type.Optional(
     Type.String({
@@ -61,9 +62,10 @@ export function createGetWorkbookOverviewTool(): AgentTool<typeof schema> {
       try {
         if (params.analysis === "formula_patterns") {
           if (!params.sheet) throw new Error("Formula-pattern analysis requires a worksheet name.");
-          const text = await buildFormulaPatternOverview(params.sheet);
+          const text = await buildFormulaPatternOverview(params.sheet, params.range);
           return { content: [{ type: "text", text }], details: undefined };
         }
+        if (params.range) throw new Error("Range requires formula_patterns analysis.");
         const text = params.sheet
           ? await buildSheetDetail(params.sheet)
           : (await Promise.all([buildOverview(), buildWorkbookStateNotes()])).join("");

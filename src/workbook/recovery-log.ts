@@ -206,6 +206,7 @@ export interface WorkbookRecoveryRestorePreview {
   id: string;
   at: number;
   address: string;
+  comparison: "checked" | "unavailable";
   laterEdits: { count: number; sample: Array<{ address: string; content: string }> } | null;
 }
 
@@ -771,12 +772,15 @@ export class WorkbookRecoveryLog {
       id: snapshot.id,
       at: snapshot.at,
       address: snapshot.address,
+      comparison: "unavailable",
       laterEdits: null,
     };
     const after = snapshot.afterFormulas;
-    if ((snapshot.snapshotKind ?? "range_values") !== "range_values" || !after) return preview;
+    if ((snapshot.snapshotKind ?? "range_values") !== "range_values" || !after || after.length === 0) return preview;
 
-    const current = await this.dependencies.readRangeFormulas(snapshot.address);
+    const current = await this.dependencies.readRangeFormulas(snapshot.address).catch(() => null);
+    if (!current || current.length !== after.length || current.some((row, r) => row.length !== after[r]?.length)) return preview;
+    preview.comparison = "checked";
     const { sheet, address } = parseRangeRef(snapshot.address);
     const start = parseCell(address.split(":")[0] ?? address);
     const sample: Array<{ address: string; content: string }> = [];

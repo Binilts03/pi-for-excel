@@ -428,7 +428,7 @@ void test("get_image returns text plus image content and structured PNG details"
   });
 });
 
-void test("chart update can be restored through workbook_history and records audit metadata", async () => {
+void test("chart update records audit metadata and an unverified restore requires Backups review", async () => {
   const sheet = new FakeWorksheet("Sheet1");
   const chart = sheet.charts.add("ColumnClustered", sheet.getRange("A1:B12"), "Columns");
   chart.name = "Sales";
@@ -483,7 +483,9 @@ void test("chart update can be restored through workbook_history and records aud
       action: "restore",
       snapshot_id: snapshotId,
     });
-    assert.equal(restored.details.restoredSnapshotId, snapshotId);
+    assert.equal(restored.details.error, "comparison_unavailable");
+    assert.equal(chart.title.text, "Updated title");
+    await recovery.restore(snapshotId);
     assert.equal(chart.title.text, "Old title");
   });
 

@@ -40,7 +40,7 @@ Pi for Excel is an AI agent that lives inside Excel. It reads your workbook, mak
 
 **Auto-context injection** — the AI automatically receives the workbook blueprint, your current selection, and recent cell changes before every turn. No need to manually describe what you're looking at.
 
-**Workbook recovery** — automatic checkpoints before every mutation. One-click revert from the sidebar if something goes wrong.
+**Workbook recovery** — Pi captures the previous state of supported changes and attempts to save a recovery checkpoint after applying them. The result says when a backup is unavailable.
 
 **Formatting conventions** — define your house style once (currency symbol, negative style, decimal places) and the AI follows it automatically.
 
@@ -246,7 +246,7 @@ public/assets/         # Add-in icons (16/32/80/128px)
 - **Workbook coordinator** — serializes mutating tool calls per-workbook to prevent concurrent writes from multiple session tabs.
 - **Auto-context** — the workbook blueprint, selection state, and recent changes are injected before each user message so the AI always knows what it's looking at.
 - **Execution policy** — each tool is classified as `read/none` or `mutate/content|structure` to determine locking and checkpoint behavior.
-- **Recovery checkpoints** — mutations automatically snapshot affected cells before writing, enabling one-click rollback.
+- **Recovery checkpoints** — supported changes can be restored from a saved checkpoint. Review the change result to see whether Pi saved one.
 - **Extension sandbox** — untrusted extensions (inline code, remote URLs) run in an iframe sandbox by default; built-in/local modules run on the host.
 
 ## Deployment

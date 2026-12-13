@@ -4,6 +4,7 @@ function isTaskpaneInitPayloadShape(value: unknown): value is Record<string, unk
 
 import { Value } from "typebox/value";
 import { describeOfficeJsChanges, readTurnBackups, summarizeTurnChanges, turnChangeActionSchema, undoTurnChanges } from "../messages/turn-changes.js";
+import { renderCellReview } from "../ui/render-cell-review.js";
 import { createOverlayDialog, createOverlayHeader } from "../ui/overlay-dialog.js";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { clampThinkingLevel, getCurrentSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai";
@@ -636,15 +637,15 @@ export async function initTaskpane(opts: {
 
   const restoreAfterConfirmation = async (preview: WorkbookRecoveryRestorePreview): Promise<boolean> => {
     const edits = preview.laterEdits;
-    if (edits && !await requestConfirmationDialog({
-      title: t("init.confirm.restoreOverEditsTitle"),
-      message: t("init.confirm.restoreOverEditsMessage", {
+    if ((edits || preview.comparison === "unavailable") && !await requestConfirmationDialog({
+      title: edits ? t("init.confirm.restoreOverEditsTitle") : t("init.confirm.restoreUnverifiedTitle"),
+      message: edits ? t("init.confirm.restoreOverEditsMessage", {
         age: formatBackupAge(preview.at),
         address: preview.address,
         count: edits.count,
         sample: edits.sample.map((cell) => `${cell.address} = ${cell.content}`).join("; ")
           + (edits.count > edits.sample.length ? "; …" : ""),
-      }),
+      }) : t("init.confirm.restoreUnverifiedMessage", { address: preview.address, age: formatBackupAge(preview.at) }),
       confirmLabel: t("init.confirm.restoreAnyway"),
       cancelLabel: t("init.confirm.keepEdits"),
       confirmButtonTone: "danger",
@@ -1130,7 +1131,7 @@ export async function initTaskpane(opts: {
           requestToolApproval: (request) => {
             const deletesBackups = request.reason === "always";
             const irreversible = request.reason === "irreversible";
-            const details = humanizeToolInput(request.toolName, request.params);
+            const details = request.cellReview ? renderCellReview(request.cellReview) : humanizeToolInput(request.toolName, request.params);
             const overwrites = request.overwrites
               ? t("approval.overwrites", {
                 count: request.overwrites.count,
@@ -1146,8 +1147,8 @@ export async function initTaskpane(opts: {
               headline: describePendingToolCall(request.toolName, request.params) ?? request.toolName,
               ...(details ? { details } : {}),
               note: deletesBackups ? t("approval.note.deleteBackups")
-                : irreversible ? t("approval.note.irreversible") : t("approval.note.confirmMode"),
-              allowForTurn: request.reason === "confirm_mode",
+                : irreversible ? t("approval.note.irreversible") : request.cellReview ? t("approval.review.verify") : t("approval.note.confirmMode"),
+              allowForTurn: request.reason === "confirm_mode" && !request.cellReview,
               ...(irreversible ? { secondaryApproval: {
                 label: t("approval.fullBackupFirst"),
                 onApprove: backUpBeforeChange,

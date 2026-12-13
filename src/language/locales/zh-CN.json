@@ -1671,5 +1671,14 @@
   "mcp.grants.autoOnly": "自动模式下允许；确认模式仍每次询问",
   "mcp.grants.none": "无",
   "mcp.grants.revoke": "撤销“{tool}”",
-  "mcp.grants.revoked": "已撤销对“{tool}”的批准"
+  "mcp.grants.revoked": "已撤销对“{tool}”的批准",
+  "approval.review.summary": "{address}：显示 {count} 个目标单元格中的 {shown} 个。",
+  "approval.review.proposed": "拟写入",
+  "approval.review.relative": "填充时由 Excel 调整",
+  "approval.review.verify": "Pi 会在编辑前重新检查已审阅的单元格，并回读 Excel 保存的内容。预览不是计算结果。仅在备份保存后才能恢复。",
+  "init.confirm.restoreUnverifiedTitle": "未检查后续编辑，仍要恢复吗？",
+  "init.confirm.restoreUnverifiedMessage": "{address} 的备份来自 {age}。Pi 无法验证是否会覆盖后续编辑。",
+  "search.preview.snapshotTitle": "搜索时的值：{address}",
+  "search.preview.snapshot": "显示 {address} 在搜索时的值",
+  "search.preview.open": "在 Excel 中打开 {address}"
 }

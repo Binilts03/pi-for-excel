@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 
 import { createFillFormulaTool } from "../src/tools/fill-formula.ts";
-import { describeOccupiedCells, createWriteCellsTool } from "../src/tools/write-cells.ts";
+import { describeOccupiedCells, createWriteCellsTool, validateFormula } from "../src/tools/write-cells.ts";
 import { findErrors } from "../src/utils/format.ts";
 import { colName, FakeExcelHost, OfficeError, withFakeExcel } from "./fixtures/excel-write-host.ts";
 
@@ -493,4 +493,68 @@ void test("approval names the non-empty cells a write would replace", () => {
     { address: "'My Sheet'!D3", content: "0" },
   ]);
   assert.equal(describeOccupiedCells({ sheetName: "S", topLeft: "A1", values: [["", null]], formulas: [["", ""]] }), null);
+});
+
+void test("the formula precheck ignores quotes and parentheses inside quoted sheet names", () => {
+  assert.equal(validateFormula("='Q4 (Closed'!A1"), null);
+  assert.equal(validateFormula("=SUM('O''Brien )'!A1, 1)"), null);
+  assert.equal(validateFormula("=SUM(1, 2"), "Unbalanced parentheses");
+});
+
+void test("review previews exact requested values and refuses an edit when a reviewed cell changed", async () => {
+  const host = new FakeExcelHost();
+  host.sheet("Sheet1").set("Z1", 2);
+  host.sheet("Sheet1").set("A1", "=Z1");
+  await withFakeExcel(host, async () => {
+    const tool = createWriteCellsTool(noBackups);
+    const plan = await tool.checkBeforeApproval?.("review-write", {
+      start_cell: "Sheet1!A1", values: [[7, null, "new"]], allow_overwrite: true,
+    });
+    assert.ok(plan && "review" in plan);
+    assert.deepEqual(plan.review.rows, [
+      { address: "Sheet1!A1", before: "=Z1", proposed: "7" },
+      { address: "Sheet1!C1", before: "", proposed: "new" },
+    ]);
+    assert.equal(host.sheet("Sheet1").value("A1"), 2);
+    assert.equal(host.sheet("Sheet1").value("C1"), "");
+    host.sheet("Sheet1").set("A1", 8);
+    const result = await plan.runReviewed();
+    assert.equal(result.isError, true);
+    assert.match(text(result), /changed after review/u);
+    assert.equal(host.sheet("Sheet1").value("A1"), 8);
+    assert.equal(host.sheet("Sheet1").value("C1"), "");
+  });
+});
+
+void test("reviewed writes use Excel read-back rather than the approved preview on success", async () => {
+  const host = new FakeExcelHost();
+  host.sheet("Sheet1").set("Z1", 2);
+  await withFakeExcel(host, async () => {
+    const tool = createWriteCellsTool(noBackups);
+    const plan = await tool.checkBeforeApproval?.("review-write", {
+      start_cell: "Sheet1!A1", values: [["=Z1", true]],
+    });
+    assert.ok(plan && "review" in plan);
+    const result = await plan.runReviewed();
+    assert.equal(result.details.changes?.sample[0]?.afterValue, "2");
+    assert.equal(result.details.changes?.sample[0]?.afterFormula, "=Z1");
+    assert.equal(host.sheet("Sheet1").value("B1"), true);
+  });
+});
+
+void test("fill review distinguishes the seed from references Excel will adjust", async () => {
+  const host = new FakeExcelHost();
+  await withFakeExcel(host, async () => {
+    const tool = createFillFormulaTool();
+    const plan = await tool.checkBeforeApproval?.("review-fill", { range: "Sheet1!B1:B2", formula: "=A1*2" });
+    assert.ok(plan && "review" in plan);
+    assert.equal(plan.review.rows[0]?.proposed, "=A1*2");
+    assert.equal(plan.review.rows[1]?.proposed, null);
+  });
+});
+
+void test("direct formula verification identifies different formula text even when the result is unchanged", async () => {
+  const { classifySentValue, diffWrittenGrid } = await import("../src/tools/mutation/range-write.js");
+  const verification = diffWrittenGrid({startRow:1,startCol:0,rowCount:1,columnCount:1}, () => classifySentValue("=A2"), [[10]], [["=A3"]]);
+  assert.deepEqual(verification.altered, [{address:"A1",sent:"=A2",got:'"=A3"'}]);
 });

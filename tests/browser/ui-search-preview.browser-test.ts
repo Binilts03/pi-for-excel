@@ -83,7 +83,7 @@ void test("structured preview initially centers the matched cell and discloses f
 
     const result = page.locator('.pi-turn-row[data-tool-name="search_workbook"]');
     await result.locator(".pi-turn-row__line").click();
-    const match = result.getByRole("button", { name: "Show full value at Model!K22" });
+    const match = result.getByRole("button", { name: "Show value at search time for Model!K22" });
     await match.waitFor();
     assert.ok(await match.evaluate((button) => {
       const scroller = button.closest(".pi-md-table-wrap");
@@ -97,6 +97,7 @@ void test("structured preview initially centers the matched cell and discloses f
     await match.focus();
     await match.press("Enter");
     const value = page.getByRole("textbox", { name: "Model!K22" });
+    await page.getByRole("button", { name: "Open Model!K22 in Excel" }).waitFor();
     assert.equal(await value.inputValue(), long);
     await value.press("Escape");
     await page.keyboard.press("Escape");

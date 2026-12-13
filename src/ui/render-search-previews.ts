@@ -27,7 +27,7 @@ function showCellValue(address: string, value: string): void {
     overlayId: "pi-search-value-overlay",
     cardClassName: "pi-welcome-card pi-overlay-card pi-overlay-card--m",
   });
-  const { header } = createOverlayHeader({ title: address, onClose: dialog.close, closeLabel: t("dialog.close") });
+  const { header } = createOverlayHeader({ title: t("search.preview.snapshotTitle", { address }), onClose: dialog.close, closeLabel: t("dialog.close") });
   const textarea = document.createElement("textarea");
   textarea.className = "pi-overlay-textarea";
   textarea.readOnly = true;
@@ -36,7 +36,15 @@ function showCellValue(address: string, value: string): void {
   textarea.setAttribute("aria-label", address);
   const body = document.createElement("div");
   body.className = "pi-overlay-body";
-  body.append(textarea);
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "pi-btn pi-btn--secondary";
+  open.textContent = t("search.preview.open", { address });
+  open.addEventListener("click", () => {
+    dialog.close();
+    void followCellLink(address);
+  });
+  body.append(textarea, open);
   dialog.card.append(header, body);
   dialog.mount();
 }
@@ -61,12 +69,13 @@ export function renderSearchPreviews(details: SearchWorkbookDetails): TemplateRe
                     const matched = r === matchRow && c === matchCol;
                     const address = qualifiedAddress(sheet, cellAddress(firstCol + c, firstRow + r));
                     const full = cell.full;
-                    const activate = () => full === undefined ? void followCellLink(address) : showCellValue(address, full);
+                    const activate = () => showCellValue(address, full ?? cell.text);
                     return html`<td class=${matched ? "pi-search-preview__match" : ""}>
                       ${cell.text.length > 20 ? html`
-                        <button type="button" class="pi-search-preview__value"
-                          aria-label=${full === undefined ? `Open ${address} in Excel` : `Show full value at ${address}`}
-                          @click=${activate}>${cell.text}</button>` : cell.text}
+                        ${full === undefined
+                          ? html`<button type="button" class="pi-search-preview__value" aria-label=${t("search.preview.open", { address })} @click=${() => void followCellLink(address)}>${cell.text}</button>`
+                          : html`<button type="button" class="pi-search-preview__value"
+                              aria-label=${t("search.preview.snapshot", { address })} @click=${activate}>${cell.text}</button>`}` : cell.text}
                     </td>`;
                   })}
                 </tr>`)}

@@ -2,7 +2,7 @@ import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, TextContent, ThinkingContent, ToolCall, ToolResultMessage } from "@earendil-works/pi-ai";
 
 import type { TurnChangesMessage } from "../../messages/turn-changes.js";
-import { decodeToolDetails } from "../../tools/tool-details.js";
+import { readToolResultDetails } from "../tool-result-details.js";
 import { isFailedToolResult } from "../tool-renderers.js";
 import type { ToolRowTense } from "../tool-rows.js";
 import { thinkingKey } from "./transcript-state.js";
@@ -136,7 +136,7 @@ export function buildTranscriptBlocks(options: BuildTurnsOptions): TranscriptBlo
         if (!chunk) break;
         if (chunk.type === "toolCall") {
           const result = results.get(chunk.id);
-          const details = decodeToolDetails(result?.details);
+          const details = readToolResultDetails(result);
           const [firstContent] = result?.content ?? [];
           const stopped = details?.kind === "stopped"
             || (details !== undefined && "stopped" in details && details.stopped === true)

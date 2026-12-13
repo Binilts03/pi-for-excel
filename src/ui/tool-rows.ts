@@ -3,7 +3,8 @@ import { html, nothing, type TemplateResult } from "lit";
 import { Code, Globe, Puzzle, Table, Terminal, type IconNode } from "lucide";
 
 import { t } from "../language/index.js";
-import { decodeToolDetails, type ExcelToolDetails } from "../tools/tool-details.js";
+import type { ExcelToolDetails } from "../tools/tool-details.js";
+import { readToolResultDetails } from "./tool-result-details.js";
 import { cellRefDisplay, cellRefs } from "./cell-link.js";
 import {
   describeToolCall,
@@ -214,7 +215,7 @@ export function describeToolRow(
   label?: string,
 ): ToolRowDescription {
   const resultText = result ? splitToolResultContent(result).text : undefined;
-  const details = decodeToolDetails(result?.details);
+  const details = readToolResultDetails(result);
   let reason: string | null = null;
   if (tense === "failed") {
     const error = details && "error" in details ? details.error : null;

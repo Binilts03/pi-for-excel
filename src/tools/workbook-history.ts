@@ -206,6 +206,13 @@ export function createWorkbookHistoryTool(
           }
 
           const preview = await log.previewRestore(snapshotId);
+          if (preview.comparison === "unavailable") {
+            return {
+              content: [{ type: "text", text: "Restore not done: Pi could not check whether this backup would overwrite later edits. Review and confirm the restore in the Backups page." }],
+              isError: true,
+              details: { kind: "workbook_history", action: "restore", snapshotId, address: preview.address, error: "comparison_unavailable" },
+            };
+          }
           const age = formatTimestamp(preview.at);
           if (preview.laterEdits && !params.overwrite_later_edits) {
             const sample = preview.laterEdits.sample.map((cell) => `- ${cell.address}: ${cell.content}`);

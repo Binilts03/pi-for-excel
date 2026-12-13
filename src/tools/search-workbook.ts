@@ -2,12 +2,15 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import {
-  cellAddress,
+  blockAddress,
+  intersectBlocks,
+  parseRangeRef,
   colToLetter,
   excelRun,
   isResponsePayloadLimitMessage,
   qualifiedAddress,
 } from "../excel/helpers.js";
+import { readFormulaMask } from "../excel/formula-mask.js";
 import { getErrorMessage } from "../utils/errors.js";
 import { escapeMarkdownCell } from "../utils/format.js";
 import type { SearchPreview, SearchWorkbookDetails } from "./tool-details.js";
@@ -35,12 +38,13 @@ const schema = Type.Object({
   ),
   sheet: Type.Optional(
     Type.String({
-      description: "Restrict search to this sheet. If omitted, searches all sheets.",
+      description: "Restrict search to this sheet. If omitted, searches visible sheets.",
     }),
   ),
+  range: Type.Optional(Type.String({ description: "Unqualified A1 range to search, with sheet required. Use it to continue an incomplete scan." })),
   max_results: Type.Optional(
     Type.Number({
-      description: "Maximum number of results to return. Default: 20.",
+      description: "Maximum number of results to return (up to 100). Default: 20.",
     }),
   ),
   context_rows: Type.Optional(
@@ -82,6 +86,8 @@ interface SearchRangeOptions {
   formulas: SearchCellValue[][];
   start: { col: number; row: number };
   searchFormulas: boolean;
+  formulaMask: Uint8Array | null;
+  width: number;
   queryLower: string;
   regex?: RegExp;
   contextRows: number;
@@ -157,7 +163,7 @@ function searchLoadedRange(options: SearchRangeOptions): SearchRangeResult {
 
     for (let column = 0; column < valueRow.length; column += 1) {
       const value = valueRow[column];
-      const formula = formulaRow[column];
+      const formula = options.formulaMask?.[row * options.width + column] ? formulaRow[column] : undefined;
       const target = options.searchFormulas
         ? (typeof formula === "string" && formula.startsWith("=") ? formula : null)
         : searchableValue(value);
@@ -228,15 +234,21 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
     execute: async (
       _toolCallId: string,
       params: Params,
+      signal?: AbortSignal,
     ): Promise<AgentToolResult<SearchWorkbookDetails | undefined>> => {
       try {
-        const maxResults = Math.max(params.max_results || 20, 1);
-        const offset = Math.max(params.offset || 0, 0);
+        const maxResults = Math.min(Math.max(Math.floor(params.max_results ?? 20), 1), 100);
+        const offset = Math.max(Math.floor(params.offset ?? 0), 0);
         const searchFormulas = params.search_formulas || false;
         const useRegex = params.use_regex || false;
-        const contextRows = Math.min(Math.max(params.context_rows ?? 0, 0), 10);
+        const contextRows = Math.min(Math.max(Math.floor(params.context_rows ?? 0), 0), 10);
         const query = params.query;
         const queryLower = query.toLowerCase();
+
+        const requested = params.range ? parseRangeRef(params.range) : undefined;
+        if (requested && (!params.sheet || requested.sheet !== undefined)) {
+          throw new Error("Supply an unqualified range and a worksheet name.");
+        }
 
         let regex: RegExp | undefined;
         if (useRegex) {
@@ -245,6 +257,7 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
           } catch (e) {
             return {
               content: [{ type: "text", text: `Invalid regex "${query}": ${getErrorMessage(e)}` }],
+              isError: true,
               details: undefined,
             };
           }
@@ -273,66 +286,68 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
           const targetRanges = targetSheets.map((sheet) => {
             const used = sheet.getUsedRangeOrNullObject(true);
             used.load("rowIndex,columnIndex,rowCount,columnCount");
-            return { sheet, used };
+            const area = requested ? sheet.getRange(requested.address) : null;
+            if (area) area.load("rowIndex,columnIndex,rowCount,columnCount");
+            return { sheet, used, area };
           });
           await context.sync();
 
-          sheetLoop: for (const { sheet, used } of targetRanges) {
-            if (used.isNullObject) continue;
+          sheetLoop: for (const { sheet, used: populated, area } of targetRanges) {
+            if (populated.isNullObject) continue;
+            const used = area ? intersectBlocks(populated, area) : populated;
+            if (!used) continue;
 
             let chunkRows = Math.max(1, Math.floor(SEARCH_CHUNK_CELLS / used.columnCount));
             let row = 0;
             while (row < used.rowCount) {
-              if (scannedCells >= MAX_SEARCH_CELLS) {
-                stoppedAt = `${qualifiedAddress(sheet.name, cellAddress(used.columnIndex, used.rowIndex + row + 1))}`;
+              signal?.throwIfAborted();
+              const remainingRows = Math.floor((MAX_SEARCH_CELLS - scannedCells) / used.columnCount);
+              if (remainingRows === 0) {
+                stoppedAt = `sheet="${sheet.name}", range="${blockAddress({ ...used, rowIndex: used.rowIndex + row, rowCount: used.rowCount - row })}"`;
                 break sheetLoop;
               }
-              const rows = Math.min(chunkRows, used.rowCount - row);
+              const rows = Math.min(chunkRows, used.rowCount - row, remainingRows);
               const loadStart = Math.max(0, row - contextRows);
               const loadEnd = Math.min(used.rowCount, row + rows + contextRows);
-              const chunk = sheet.getRangeByIndexes(
-                used.rowIndex + loadStart,
-                used.columnIndex,
-                loadEnd - loadStart,
-                used.columnCount,
-              );
-              chunk.load(searchFormulas ? "formulas" : "values");
+              const bounds = { rowIndex: used.rowIndex + loadStart, columnIndex: used.columnIndex, rowCount: loadEnd - loadStart, columnCount: used.columnCount };
+              const chunk = sheet.getRangeByIndexes(bounds.rowIndex, bounds.columnIndex, bounds.rowCount, bounds.columnCount);
+              let rangeResult: SearchRangeResult;
               try {
-                await context.sync();
+                chunk.load(searchFormulas ? "formulas" : "values");
+                const probeMask = searchFormulas ? await readFormulaMask(context, chunk, bounds) : null;
+                if (searchFormulas && !probeMask) throw new Error("Formula search requires ExcelApi 1.9 or newer.");
+                if (!searchFormulas) await context.sync();
+                const searched = Value.Parse(searchCellMatrixSchema, searchFormulas ? chunk.formulas : chunk.values);
+                const window = {
+                  sheetName: sheet.name, searchRowStart: row - loadStart, searchRowEnd: row - loadStart + rows,
+                  start: { col: used.columnIndex, row: bounds.rowIndex + 1 },
+                  searchFormulas, queryLower, ...(regex !== undefined ? { regex } : {}),
+                  contextRows, previewBudget, offset, matchesBeforeRange: totalMatches, resultCapacity: maxResults - allMatches.length,
+                  width: bounds.columnCount,
+                };
+                rangeResult = searchLoadedRange({ ...window, contextRows: 0, values: searched, formulas: searched, formulaMask: probeMask });
+                if (rangeResult.matches.length > 0) {
+                  let formulaMask = probeMask;
+                  let other: SearchCellValue[][] = [];
+                  if (searchFormulas) {
+                    chunk.load("values");
+                    await context.sync();
+                    other = Value.Parse(searchCellMatrixSchema, chunk.values);
+                  } else if (typeof chunk.getSpecialCellsOrNullObject === "function") {
+                    chunk.load("formulas");
+                    formulaMask = await readFormulaMask(context, chunk, bounds);
+                    other = Value.Parse(searchCellMatrixSchema, chunk.formulas);
+                  }
+                  rangeResult = searchLoadedRange({
+                    ...window, values: searchFormulas ? other : searched, formulas: searchFormulas ? searched : other, formulaMask,
+                  });
+                }
               } catch (error) {
-                if (chunkRows > 1 && isResponsePayloadLimitMessage(getErrorMessage(error))) {
-                  chunkRows = Math.ceil(chunkRows / 2);
+                if (rows > 1 && isResponsePayloadLimitMessage(getErrorMessage(error))) {
+                  chunkRows = Math.ceil(rows / 2);
                   continue;
                 }
                 throw error;
-              }
-
-              const searched = Value.Parse(searchCellMatrixSchema, searchFormulas ? chunk.formulas : chunk.values);
-              const window = {
-                sheetName: sheet.name,
-                searchRowStart: row - loadStart,
-                searchRowEnd: row - loadStart + rows,
-                start: { col: used.columnIndex, row: used.rowIndex + loadStart + 1 },
-                searchFormulas,
-                queryLower,
-                ...(regex !== undefined ? { regex } : {}),
-                contextRows,
-                previewBudget,
-                offset,
-                matchesBeforeRange: totalMatches,
-                resultCapacity: maxResults - allMatches.length,
-              };
-              const probe = searchLoadedRange({ ...window, contextRows: 0, values: searched, formulas: searched });
-              let rangeResult = probe;
-              if (probe.totalMatches > totalMatches) {
-                chunk.load(searchFormulas ? "values" : "formulas");
-                await context.sync();
-                const other = Value.Parse(searchCellMatrixSchema, searchFormulas ? chunk.values : chunk.formulas);
-                rangeResult = searchLoadedRange({
-                  ...window,
-                  values: searchFormulas ? other : searched,
-                  formulas: searchFormulas ? searched : other,
-                });
               }
               allMatches.push(...rangeResult.matches);
               totalMatches = rangeResult.totalMatches;
@@ -344,17 +359,17 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
               row += rows;
             }
           }
-          return { matches: allMatches, hasMore, totalMatches, stoppedAt };
+          return { matches: allMatches, hasMore, totalMatches, stoppedAt, scannedCells };
         });
 
-        const { matches, hasMore, totalMatches, stoppedAt } = result;
+        const { matches, hasMore, totalMatches, stoppedAt, scannedCells } = result;
         const stoppedNote = stoppedAt
-          ? `\n\nStopped after scanning ${MAX_SEARCH_CELLS.toLocaleString("en-US")} cells, before ${stoppedAt}. ` +
-            "Pass sheet to search a specific sheet."
+          ? `\n\nStopped after scanning ${scannedCells.toLocaleString("en-US")} cells. Search incomplete. Resume this worksheet with ${stoppedAt} and offset=0. ` +
+            "Search any later worksheets separately."
           : "";
 
         if (matches.length === 0) {
-          const scope = params.sheet ? `in "${params.sheet}"` : "in any sheet";
+          const scope = params.sheet ? `in "${params.sheet}"` : "in the scanned visible sheets";
           const mode = searchFormulas ? "formulas" : "values";
           const offsetNote = offset > 0 && totalMatches > 0
             ? ` after offset ${offset} (total matches: ${totalMatches})`
@@ -378,6 +393,7 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
       } catch (e) {
         return {
           content: [{ type: "text", text: `Error searching: ${getErrorMessage(e)}` }],
+          isError: true,
           details: undefined,
         };
       }

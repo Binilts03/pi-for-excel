@@ -6,6 +6,7 @@ import type { ExecutionMode } from "../execution/mode.js";
 import type { WorkbookCoordinator, WorkbookOperationContext } from "../workbook/coordinator.js";
 import { cancelCellEditWaits } from "../excel/helpers.js";
 import { getErrorMessage } from "../utils/errors.js";
+import type { CellWriteReview } from "./mutation/cell-review.js";
 import { ToolStoppedError } from "./tool-stopped.js";
 import {
   getToolApprovalRequirement,
@@ -50,6 +51,7 @@ export interface ToolApprovalRequest {
   signal?: AbortSignal;
   overwrites?: OverwrittenCells;
   unbackableCellCount?: number;
+  cellReview?: CellWriteReview;
 }
 
 export interface ApprovalPrecheck<TParameters extends TSchema, TDetails> {
@@ -69,6 +71,7 @@ export type ApprovalPrecheckResult<TDetails> =
   | { refused: AgentToolResult<TDetails> }
   | { overwrites: OverwrittenCells }
   | { unbackableCellCount: number }
+  | { review: CellWriteReview; runReviewed: (signal?: AbortSignal) => Promise<AgentToolResult<TDetails>>; overwrites?: OverwrittenCells }
   | null;
 
 export interface WorkbookExecutionPolicy {
@@ -185,6 +188,7 @@ function wrapTool<TParameters extends TSchema, TDetails>(
 
     throwIfAborted(signal, mode !== "read");
 
+    let runReviewed: ((signal?: AbortSignal) => Promise<AgentToolResult<TDetails>>) | undefined;
     let requirement = getToolApprovalRequirement(tool.name, params);
     const executionMode = requirement === "none"
       ? "yolo"
@@ -210,13 +214,15 @@ function wrapTool<TParameters extends TSchema, TDetails>(
           toolName: tool.name,
           params,
           ...(signal ? { signal } : {}),
-          ...(checked && "overwrites" in checked ? { overwrites: checked.overwrites } : {}),
+          ...(checked && "overwrites" in checked && checked.overwrites ? { overwrites: checked.overwrites } : {}),
+          ...(checked && "review" in checked ? { cellReview: checked.review } : {}),
           ...(checked && "unbackableCellCount" in checked ? { unbackableCellCount: checked.unbackableCellCount } : {}),
         });
         throwIfAborted(signal);
         if (!approved) throw new Error(requirement === "confirm_mode"
           ? "The user declined this workbook change when asked (Confirm mode)."
           : "The user declined this action when asked.");
+        if (checked && "runReviewed" in checked) runReviewed = checked.runReviewed;
       }
     }
 
@@ -245,7 +251,10 @@ function wrapTool<TParameters extends TSchema, TDetails>(
           console.warn("[pi] Workbook write observer failed:", getErrorMessage(error));
         }
         try {
-          const work = tool.execute(toolCallId, params, signal, onUpdate);
+          if (runReviewed && await contextProvider.getWorkbookId() !== contextWorkbookId) {
+            throw new Error("The workbook changed after review. No change was applied; review again.");
+          }
+          const work = runReviewed ? runReviewed(signal) : tool.execute(toolCallId, params, signal, onUpdate);
           return await (tool.reportsStop ? work : settleOnStop(work, signal, "write"));
         } finally {
           window.settledAt = Date.now();

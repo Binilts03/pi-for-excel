@@ -1,3 +1,4 @@
+import { buildCellWriteReview, sameReviewedCells } from "./mutation/cell-review.js";
 import { runMutation } from "./mutation/run-mutation.js";
 import { recoveryTurn, type RecoveryAttribution } from "./recovery-metadata.js";
 import { Type, type Static } from "typebox";
@@ -125,6 +126,170 @@ async function reportRefusedFill(toolCallId: string, outcome: RefusedFill): Prom
 }
 
 export function createFillFormulaTool(attribution: RecoveryAttribution = {}): AgentTool<typeof schema, FillFormulaDetails> & ApprovalPrecheck<typeof schema, FillFormulaDetails> & StopReporting {
+  const execute = async (toolCallId: string, params: Params, signal?: AbortSignal, reviewed?: { inspection: WriteTargetInspection; block: WriteBlock }): Promise<AgentToolResult<FillFormulaDetails>> => {
+    const inputError = checkFillInput(params);
+    if (inputError) return inputError;
+
+    const sent: SentGrid = (row, col) => ({ kind: "formula", formula: params.formula, ...(row === 0 && col === 0 ? { exact: true } : {}) });
+    const progress: { inspection: WriteTargetInspection | null; filled: boolean; fillInFlight: boolean } =
+      { inspection: null, filled: false, fillInFlight: false };
+
+    let outcome: FillOutcome;
+    try {
+      outcome = await runMutation<FillOutcome>(async (context) => {
+        const { sheet, range } = getRange(context, params.range);
+        range.load("address");
+        await context.sync();
+
+        const block = writeBlockFromAddress(range.address);
+        const inspection = await inspectWriteTarget(context, sheet, block, sent);
+        progress.inspection = inspection;
+
+        const refused = refusedFill(inspection, block, params.allow_overwrite);
+        if (refused) return refused;
+        if (reviewed && (blockAddress(block) !== blockAddress(reviewed.block) || !sameReviewedCells(reviewed.inspection, inspection))) {
+          return { kind: "obstacle", inspection, block, reason: "Cells changed after review. Request a new preview." };
+        }
+        if (signal?.aborted) return { kind: "stopped", inspection, block };
+
+        const topLeft = range.getCell(0, 0);
+        topLeft.formulas = [[params.formula]];
+        if (block.rowCount > 1 || block.columnCount > 1) {
+          range.copyFrom(topLeft, "Formulas");
+        }
+        progress.fillInFlight = true;
+        await context.sync();
+        progress.fillInFlight = false;
+        progress.filled = true;
+        if (signal?.aborted) return { kind: "filled", inspection, block, verification: null, verifyError: null, stopped: true };
+
+        try {
+          const verification = await verifyWrittenRange(context, sheet, block, sent, {
+            calculationMode: inspection.calculationMode,
+            sentFormulas: true,
+            sentEmptyCount: 0,
+            tablesBefore: inspection.tableNames,
+            sentChars: params.formula.length * block.rowCount * block.columnCount,
+          });
+          return { kind: "filled", inspection, block, verification, verifyError: null, stopped: false };
+        } catch (verifyError) {
+          const failure = await describeExcelFailure(parseExcelError(verifyError), { range: params.range });
+          return { kind: "filled", inspection, block, verification: null, verifyError: failure.reason, stopped: false };
+        }
+      });
+    } catch (error) {
+      const filled = progress.filled;
+      const fillInFlight = progress.fillInFlight;
+      const parsed = parseExcelError(error);
+      const failure = await describeExcelFailure(
+        parsed,
+        { range: params.range },
+        !filled && !fillInFlight,
+      );
+      const fillUnknown = fillInFlight && (parsed.outcomeUnknown || parsed.code === null);
+      const inspection = progress.inspection;
+      const address = inspection ? qualifiedAddress(inspection.sheetName, params.range) : params.range;
+      await finalizeMutationOperation(mutationFinalizeDependencies, {
+        auditEntry: {
+          toolName: "fill_formula",
+          toolCallId,
+          blocked: !filled && !fillUnknown,
+          outputAddress: address,
+          changedCount: 0,
+          changes: [],
+          summary: `error: ${failure.reason}`,
+        },
+      });
+      return errorResult(
+        filled
+          ? `The fill of ${address} was applied, but Pi could not finish afterwards: ${failure.reason}\n\nRead the range before relying on it.`
+          : fillUnknown
+            ? `⚠️ **Outcome unknown** — the fill of ${address} may or may not have been applied: Excel did not confirm it. ` +
+              `${failure.reason}\n\nRead ${address} before retrying.`
+            : `Error filling formula — nothing was written to ${address}. ${failure.reason}`,
+        { kind: "fill_formula", blocked: false, address, ...(failure.code ? { errorCode: failure.code } : {}) },
+      );
+    }
+
+    const fullAddr = qualifiedAddress(outcome.inspection.sheetName, blockAddress(outcome.block));
+
+    if (outcome.kind === "stopped") {
+      await finalizeMutationOperation(mutationFinalizeDependencies, {
+        auditEntry: {
+          toolName: "fill_formula",
+          toolCallId,
+          blocked: true,
+          outputAddress: fullAddr,
+          changedCount: 0,
+          changes: [],
+          summary: "stopped before filling",
+        },
+      });
+      return errorResult(`⏹ **Stopped before filling** — nothing changed in ${fullAddr}.`, {
+        kind: "fill_formula", blocked: false, address: fullAddr, stopped: true, writtenCount: 0,
+      });
+    }
+
+    if (outcome.kind !== "filled") return reportRefusedFill(toolCallId, outcome);
+
+    const { inspection, block, verification } = outcome;
+    const toolResult: AgentToolResult<FillFormulaDetails> = outcome.stopped
+      ? {
+        content: [{
+          type: "text",
+          text: `⏹ **Stopped after filling ${fullAddr}** — the change stands. ` +
+            "It was not verified because Stop was pressed; read the range before relying on it.",
+        }],
+        details: {
+          kind: "fill_formula", blocked: false, address: fullAddr, verification: "failed", stopped: true,
+          writtenCount: block.rowCount * block.columnCount,
+        },
+      }
+      : verification
+      ? formatFilled(inspection, block, verification, params.formula, fullAddr)
+      : {
+        content: [{
+          type: "text",
+          text: `Filled formula across **${fullAddr}**, but the result could not be read back to verify it: ${outcome.verifyError}\n\n` +
+            "Read the range before relying on it.",
+        }],
+        details: { kind: "fill_formula", blocked: false, address: fullAddr, verification: "failed" },
+      };
+
+    if (signal?.aborted && !outcome.stopped) appendMutationResultNote(toolResult, STOPPED_AFTER_CHANGE_NOTE);
+
+    const before = inspection.before;
+    await finalizeMutationOperation(mutationFinalizeDependencies, {
+      auditEntry: {
+        toolName: "fill_formula",
+        toolCallId,
+        blocked: false,
+        outputAddress: fullAddr,
+        changedCount: toolResult.details.changes?.changedCount ?? block.rowCount * block.columnCount,
+        changes: toolResult.details.changes?.sample ?? [],
+      },
+      recovery: {
+        result: toolResult,
+        appendRecoverySnapshot: () => before
+          ? getWorkbookRecoveryLog().append({
+            ...recoveryTurn(attribution, toolCallId),
+            toolName: "fill_formula",
+            toolCallId,
+            address: fullAddr,
+            changedCount: toolResult.details.changes?.changedCount ?? 0,
+            beforeValues: before.values,
+            beforeFormulas: before.formulas,
+            ...(verification?.formulas ? { afterFormulas: verification.formulas } : {}),
+          })
+          : Promise.resolve(null),
+        appendResultNote: appendMutationResultNote,
+        ...backupUnavailable(before !== null, block, fullAddr),
+      },
+    });
+
+    return toolResult;
+  };
+
   return {
     name: "fill_formula",
     label: "Fill Formula",
@@ -148,7 +313,7 @@ export function createFillFormulaTool(attribution: RecoveryAttribution = {}): Ag
         const refused = refusedFill(target.inspection, target.block, params.allow_overwrite);
         if (refused) return { refused: await reportRefusedFill(toolCallId, refused) };
         const { inspection, block } = target;
-        if (inspection.occupiedCount === 0) return null;
+        if (!inspection.before) return { refused: errorResult("No review is available for this range. Split the fill into blocks of 20,000 cells or fewer.") };
         const occupied = inspection.before
           ? describeOccupiedCells({
             sheetName: inspection.sheetName,
@@ -157,171 +322,16 @@ export function createFillFormulaTool(attribution: RecoveryAttribution = {}): Ag
             formulas: inspection.before.formulas,
           })
           : { count: inspection.occupiedCount, sample: [] };
-        return occupied ? { overwrites: occupied } : null;
-      } catch {
-        return null;
-      }
-    },
-    execute: async (toolCallId: string, params: Params, signal?: AbortSignal): Promise<AgentToolResult<FillFormulaDetails>> => {
-      const inputError = checkFillInput(params);
-      if (inputError) return inputError;
-
-      const sent: SentGrid = () => ({ kind: "formula", formula: params.formula });
-      const progress: { inspection: WriteTargetInspection | null; filled: boolean; fillInFlight: boolean } =
-        { inspection: null, filled: false, fillInFlight: false };
-
-      let outcome: FillOutcome;
-      try {
-        outcome = await runMutation<FillOutcome>(async (context) => {
-          const { sheet, range } = getRange(context, params.range);
-          range.load("address");
-          await context.sync();
-
-          const block = writeBlockFromAddress(range.address);
-          const inspection = await inspectWriteTarget(context, sheet, block, sent);
-          progress.inspection = inspection;
-
-          const refused = refusedFill(inspection, block, params.allow_overwrite);
-          if (refused) return refused;
-          if (signal?.aborted) return { kind: "stopped", inspection, block };
-
-          const topLeft = range.getCell(0, 0);
-          topLeft.formulas = [[params.formula]];
-          if (block.rowCount > 1 || block.columnCount > 1) {
-            range.copyFrom(topLeft, "Formulas");
-          }
-          progress.fillInFlight = true;
-          await context.sync();
-          progress.fillInFlight = false;
-          progress.filled = true;
-          if (signal?.aborted) return { kind: "filled", inspection, block, verification: null, verifyError: null, stopped: true };
-
-          try {
-            const verification = await verifyWrittenRange(context, sheet, block, sent, {
-              calculationMode: inspection.calculationMode,
-              sentFormulas: true,
-              sentEmptyCount: 0,
-              tablesBefore: inspection.tableNames,
-              sentChars: params.formula.length * block.rowCount * block.columnCount,
-            });
-            return { kind: "filled", inspection, block, verification, verifyError: null, stopped: false };
-          } catch (verifyError) {
-            const failure = await describeExcelFailure(parseExcelError(verifyError), { range: params.range });
-            return { kind: "filled", inspection, block, verification: null, verifyError: failure.reason, stopped: false };
-          }
-        });
-      } catch (error) {
-        const filled = progress.filled;
-        const fillInFlight = progress.fillInFlight;
-        const parsed = parseExcelError(error);
-        const failure = await describeExcelFailure(
-          parsed,
-          { range: params.range },
-          !filled && !fillInFlight,
-        );
-        const fillUnknown = fillInFlight && (parsed.outcomeUnknown || parsed.code === null);
-        const inspection = progress.inspection;
-        const address = inspection ? qualifiedAddress(inspection.sheetName, params.range) : params.range;
-        await finalizeMutationOperation(mutationFinalizeDependencies, {
-          auditEntry: {
-            toolName: "fill_formula",
-            toolCallId,
-            blocked: !filled && !fillUnknown,
-            outputAddress: address,
-            changedCount: 0,
-            changes: [],
-            summary: `error: ${failure.reason}`,
-          },
-        });
-        return errorResult(
-          filled
-            ? `The fill of ${address} was applied, but Pi could not finish afterwards: ${failure.reason}\n\nRead the range before relying on it.`
-            : fillUnknown
-              ? `⚠️ **Outcome unknown** — the fill of ${address} may or may not have been applied: Excel did not confirm it. ` +
-                `${failure.reason}\n\nRead ${address} before retrying.`
-              : `Error filling formula — nothing was written to ${address}. ${failure.reason}`,
-          { kind: "fill_formula", blocked: false, address, ...(failure.code ? { errorCode: failure.code } : {}) },
-        );
-      }
-
-      const fullAddr = qualifiedAddress(outcome.inspection.sheetName, blockAddress(outcome.block));
-
-      if (outcome.kind === "stopped") {
-        await finalizeMutationOperation(mutationFinalizeDependencies, {
-          auditEntry: {
-            toolName: "fill_formula",
-            toolCallId,
-            blocked: true,
-            outputAddress: fullAddr,
-            changedCount: 0,
-            changes: [],
-            summary: "stopped before filling",
-          },
-        });
-        return errorResult(`⏹ **Stopped before filling** — nothing changed in ${fullAddr}.`, {
-          kind: "fill_formula", blocked: false, address: fullAddr, stopped: true, writtenCount: 0,
-        });
-      }
-
-      if (outcome.kind !== "filled") return reportRefusedFill(toolCallId, outcome);
-
-      const { inspection, block, verification } = outcome;
-      const toolResult: AgentToolResult<FillFormulaDetails> = outcome.stopped
-        ? {
-          content: [{
-            type: "text",
-            text: `⏹ **Stopped after filling ${fullAddr}** — the change stands. ` +
-              "It was not verified because Stop was pressed; read the range before relying on it.",
-          }],
-          details: {
-            kind: "fill_formula", blocked: false, address: fullAddr, verification: "failed", stopped: true,
-            writtenCount: block.rowCount * block.columnCount,
-          },
-        }
-        : verification
-        ? formatFilled(inspection, block, verification, params.formula, fullAddr)
-        : {
-          content: [{
-            type: "text",
-            text: `Filled formula across **${fullAddr}**, but the result could not be read back to verify it: ${outcome.verifyError}\n\n` +
-              "Read the range before relying on it.",
-          }],
-          details: { kind: "fill_formula", blocked: false, address: fullAddr, verification: "failed" },
+        return {
+          review: buildCellWriteReview(inspection, block, sent, "fill"),
+          runReviewed: (signal) => execute(toolCallId, params, signal, target),
+          ...(occupied ? { overwrites: occupied } : {}),
         };
-
-      if (signal?.aborted && !outcome.stopped) appendMutationResultNote(toolResult, STOPPED_AFTER_CHANGE_NOTE);
-
-      const before = inspection.before;
-      await finalizeMutationOperation(mutationFinalizeDependencies, {
-        auditEntry: {
-          toolName: "fill_formula",
-          toolCallId,
-          blocked: false,
-          outputAddress: fullAddr,
-          changedCount: toolResult.details.changes?.changedCount ?? block.rowCount * block.columnCount,
-          changes: toolResult.details.changes?.sample ?? [],
-        },
-        recovery: {
-          result: toolResult,
-          appendRecoverySnapshot: () => before
-            ? getWorkbookRecoveryLog().append({
-              ...recoveryTurn(attribution, toolCallId),
-              toolName: "fill_formula",
-              toolCallId,
-              address: fullAddr,
-              changedCount: toolResult.details.changes?.changedCount ?? 0,
-              beforeValues: before.values,
-              beforeFormulas: before.formulas,
-              ...(verification?.formulas ? { afterFormulas: verification.formulas } : {}),
-            })
-            : Promise.resolve(null),
-          appendResultNote: appendMutationResultNote,
-          ...backupUnavailable(before !== null, block, fullAddr),
-        },
-      });
-
-      return toolResult;
+      } catch {
+        return { refused: errorResult("Could not inspect the target for review. Nothing was filled.") };
+      }
     },
+    execute: (toolCallId, params, signal) => execute(toolCallId, params, signal),
   };
 }
 

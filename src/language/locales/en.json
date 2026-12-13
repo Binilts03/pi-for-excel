@@ -1671,5 +1671,14 @@
   "mcp.grants.autoOnly": "Allowed in Auto; Confirm still asks every time",
   "mcp.grants.none": "None",
   "mcp.grants.revoke": "Revoke “{tool}”",
-  "mcp.grants.revoked": "Revoked approval for “{tool}”"
+  "mcp.grants.revoked": "Revoked approval for “{tool}”",
+  "approval.review.summary": "{address}: showing {shown} of {count} targeted cells.",
+  "approval.review.proposed": "Proposed",
+  "approval.review.relative": "Adjusted by Excel on fill",
+  "approval.review.verify": "Pi rechecks the reviewed cells before editing and reads back what Excel saved. The preview is not a calculated result. Recovery is not guaranteed until a backup is saved.",
+  "init.confirm.restoreUnverifiedTitle": "Restore without checking for later edits?",
+  "init.confirm.restoreUnverifiedMessage": "This backup of {address} is from {age}. Pi could not verify whether later edits would be overwritten.",
+  "search.preview.snapshotTitle": "Value at search time: {address}",
+  "search.preview.snapshot": "Show value at search time for {address}",
+  "search.preview.open": "Open {address} in Excel"
 }

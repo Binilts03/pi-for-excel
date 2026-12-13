@@ -1,3 +1,4 @@
+import { buildCellWriteReview, sameReviewedCells } from "./mutation/cell-review.js";
 import { runMutation } from "./mutation/run-mutation.js";
 import { recoveryTurn, type RecoveryAttribution } from "./recovery-metadata.js";
 import { Type, type Static } from "typebox";
@@ -201,6 +202,141 @@ export function createWriteCellsTool(
     return blockedResult;
   };
 
+  const execute = async (
+    toolCallId: string,
+    params: Params,
+    signal?: AbortSignal,
+    reviewed?: WriteTargetInspection,
+  ): Promise<AgentToolResult<WriteCellsDetails>> => {
+    const checked = checkWriteInput(params);
+    if ("result" in checked) return checked.result;
+    const { padded, block, sent } = checked;
+    const sentFormulas = padded.some((row) => row.some((value) => typeof value === "string" && value.startsWith("=")));
+    const sentEmptyCount = padded.reduce((total, row) => total + row.filter((value) => value === "").length, 0);
+
+    const progress: { inspection: WriteTargetInspection | null; writtenRows: number; inFlightRows: number } = {
+      inspection: null,
+      writtenRows: 0,
+      inFlightRows: 0,
+    };
+
+    let outcome: WriteOutcome;
+    try {
+      outcome = await runMutation<WriteOutcome>(async (context) => {
+        const { sheet } = getRange(context, params.start_cell);
+        const inspected = await inspectWriteTarget(context, sheet, block, sent);
+        progress.inspection = inspected;
+
+        const refused = refusedOutcome(inspected, params.allow_overwrite);
+        if (refused) return refused;
+        if (reviewed && !sameReviewedCells(reviewed, inspected)) {
+          return { kind: "obstacle", inspection: inspected, reason: "Cells changed after review. Request a new preview." };
+        }
+
+        for (const chunk of chunkRowsForWrite(padded)) {
+          if (signal?.aborted) return { kind: "stopped", inspection: inspected };
+          sheet.getRange(blockAddress(block, chunk.rowOffset, chunk.rows.length)).values = chunk.rows;
+          progress.inFlightRows = chunk.rows.length;
+          await context.sync();
+          progress.inFlightRows = 0;
+          progress.writtenRows += chunk.rows.length;
+        }
+
+        if (signal?.aborted) {
+          return { kind: "written", inspection: inspected, verification: null, verifyError: null, stopped: true };
+        }
+
+        try {
+          const verification = await verifyWrittenRange(context, sheet, block, sent, {
+            calculationMode: inspected.calculationMode,
+            sentFormulas,
+            sentEmptyCount,
+            tablesBefore: inspected.tableNames,
+            sentChars: JSON.stringify(padded).length,
+          });
+          return { kind: "written", inspection: inspected, verification, verifyError: null, stopped: false };
+        } catch (verifyError) {
+          const failure = await describeExcelFailure(parseExcelError(verifyError), { range: params.start_cell });
+          return { kind: "written", inspection: inspected, verification: null, verifyError: failure.reason, stopped: false };
+        }
+      });
+    } catch (error) {
+      const writtenRows = progress.writtenRows;
+      const inFlightRows = progress.inFlightRows;
+      const parsed = parseExcelError(error);
+      const inFlightUnknown = parsed.outcomeUnknown || parsed.code === null;
+      return interruptedWrite({
+        cause: {
+          kind: "failed",
+          failure: await describeExcelFailure(
+            parsed,
+            { range: params.start_cell },
+            writtenRows === 0 && inFlightRows === 0,
+          ),
+        },
+        params,
+        toolCallId,
+        block,
+        inspection: progress.inspection,
+        writtenRows,
+        uncertainRows: inFlightUnknown ? inFlightRows : 0,
+        dependencies: resolvedDependencies,
+        finalizeDependencies: mutationFinalizeDependencies,
+      });
+    }
+
+    if (outcome.kind === "stopped") {
+      return interruptedWrite({
+        cause: { kind: "stopped" },
+        params,
+        toolCallId,
+        block,
+        inspection: outcome.inspection,
+        writtenRows: progress.writtenRows,
+        uncertainRows: 0,
+        dependencies: resolvedDependencies,
+        finalizeDependencies: mutationFinalizeDependencies,
+      });
+    }
+
+    const fullAddr = qualifiedAddress(outcome.inspection.sheetName, blockAddress(block));
+
+    if (outcome.kind !== "written") return reportRefused(toolCallId, outcome, block);
+
+    const successResult = formatWritten(outcome, block, padded, fullAddr);
+    if (signal?.aborted && !outcome.stopped) appendMutationResultNote(successResult, STOPPED_AFTER_CHANGE_NOTE);
+    const backupBefore = outcome.inspection.before;
+
+    await finalizeMutationOperation(mutationFinalizeDependencies, {
+      auditEntry: {
+        toolName: "write_cells",
+        toolCallId,
+        blocked: false,
+        outputAddress: fullAddr,
+        changedCount: successResult.details.changes?.changedCount ?? 0,
+        changes: successResult.details.changes?.sample ?? [],
+      },
+      recovery: {
+        result: successResult,
+        appendRecoverySnapshot: () => backupBefore
+          ? resolvedDependencies.appendRecoverySnapshot({
+            toolName: "write_cells",
+            toolCallId,
+            address: fullAddr,
+            changedCount: successResult.details.changes?.changedCount ?? 0,
+            beforeValues: backupBefore.values,
+            beforeFormulas: backupBefore.formulas,
+            ...(outcome.verification?.formulas ? { afterFormulas: outcome.verification.formulas } : {}),
+          })
+          : Promise.resolve(null),
+        appendResultNote: appendMutationResultNote,
+        ...backupUnavailable(backupBefore !== null, block, fullAddr),
+      },
+    });
+
+    return successResult;
+  };
+
   return {
     name: "write_cells",
     label: "Write Cells",
@@ -222,7 +358,7 @@ export function createWriteCellsTool(
         });
         const refused = refusedOutcome(inspected, params.allow_overwrite);
         if (refused) return { refused: await reportRefused(toolCallId, refused, checked.block) };
-        if (inspected.occupiedCount === 0) return null;
+        if (!inspected.before) return { refused: errorResult("No review is available for this range. Split the write into blocks of 20,000 cells or fewer.", { kind: "write_cells", blocked: true }) };
         const occupied = inspected.before
           ? describeOccupiedCells({
             sheetName: inspected.sheetName,
@@ -231,142 +367,17 @@ export function createWriteCellsTool(
             formulas: inspected.before.formulas,
           })
           : { count: inspected.occupiedCount, sample: [] };
-        return occupied ? { overwrites: occupied } : null;
+        return {
+          review: buildCellWriteReview(inspected, checked.block, checked.sent, "write"),
+          runReviewed: (signal) => execute(toolCallId, params, signal, inspected),
+          ...(occupied ? { overwrites: occupied } : {}),
+        };
       } catch {
-        return null;
+        return { refused: errorResult("Could not inspect the target for review. Nothing was written.", { kind: "write_cells", blocked: true }) };
       }
     },
     reportsStop: true,
-    execute: async (
-      toolCallId: string,
-      params: Params,
-      signal?: AbortSignal,
-    ): Promise<AgentToolResult<WriteCellsDetails>> => {
-      const checked = checkWriteInput(params);
-      if ("result" in checked) return checked.result;
-      const { padded, block, sent } = checked;
-      const sentFormulas = padded.some((row) => row.some((value) => typeof value === "string" && value.startsWith("=")));
-      const sentEmptyCount = padded.reduce((total, row) => total + row.filter((value) => value === "").length, 0);
-
-      const progress: { inspection: WriteTargetInspection | null; writtenRows: number; inFlightRows: number } = {
-        inspection: null,
-        writtenRows: 0,
-        inFlightRows: 0,
-      };
-
-      let outcome: WriteOutcome;
-      try {
-        outcome = await runMutation<WriteOutcome>(async (context) => {
-          const { sheet } = getRange(context, params.start_cell);
-          const inspected = await inspectWriteTarget(context, sheet, block, sent);
-          progress.inspection = inspected;
-
-          const refused = refusedOutcome(inspected, params.allow_overwrite);
-          if (refused) return refused;
-
-          for (const chunk of chunkRowsForWrite(padded)) {
-            if (signal?.aborted) return { kind: "stopped", inspection: inspected };
-            sheet.getRange(blockAddress(block, chunk.rowOffset, chunk.rows.length)).values = chunk.rows;
-            progress.inFlightRows = chunk.rows.length;
-            await context.sync();
-            progress.inFlightRows = 0;
-            progress.writtenRows += chunk.rows.length;
-          }
-
-          if (signal?.aborted) {
-            return { kind: "written", inspection: inspected, verification: null, verifyError: null, stopped: true };
-          }
-
-          try {
-            const verification = await verifyWrittenRange(context, sheet, block, sent, {
-              calculationMode: inspected.calculationMode,
-              sentFormulas,
-              sentEmptyCount,
-              tablesBefore: inspected.tableNames,
-              sentChars: JSON.stringify(padded).length,
-            });
-            return { kind: "written", inspection: inspected, verification, verifyError: null, stopped: false };
-          } catch (verifyError) {
-            const failure = await describeExcelFailure(parseExcelError(verifyError), { range: params.start_cell });
-            return { kind: "written", inspection: inspected, verification: null, verifyError: failure.reason, stopped: false };
-          }
-        });
-      } catch (error) {
-        const writtenRows = progress.writtenRows;
-        const inFlightRows = progress.inFlightRows;
-        const parsed = parseExcelError(error);
-        const inFlightUnknown = parsed.outcomeUnknown || parsed.code === null;
-        return interruptedWrite({
-          cause: {
-            kind: "failed",
-            failure: await describeExcelFailure(
-              parsed,
-              { range: params.start_cell },
-              writtenRows === 0 && inFlightRows === 0,
-            ),
-          },
-          params,
-          toolCallId,
-          block,
-          inspection: progress.inspection,
-          writtenRows,
-          uncertainRows: inFlightUnknown ? inFlightRows : 0,
-          dependencies: resolvedDependencies,
-          finalizeDependencies: mutationFinalizeDependencies,
-        });
-      }
-
-      if (outcome.kind === "stopped") {
-        return interruptedWrite({
-          cause: { kind: "stopped" },
-          params,
-          toolCallId,
-          block,
-          inspection: outcome.inspection,
-          writtenRows: progress.writtenRows,
-          uncertainRows: 0,
-          dependencies: resolvedDependencies,
-          finalizeDependencies: mutationFinalizeDependencies,
-        });
-      }
-
-      const fullAddr = qualifiedAddress(outcome.inspection.sheetName, blockAddress(block));
-
-      if (outcome.kind !== "written") return reportRefused(toolCallId, outcome, block);
-
-      const successResult = formatWritten(outcome, block, padded, fullAddr);
-      if (signal?.aborted && !outcome.stopped) appendMutationResultNote(successResult, STOPPED_AFTER_CHANGE_NOTE);
-      const backupBefore = outcome.inspection.before;
-
-      await finalizeMutationOperation(mutationFinalizeDependencies, {
-        auditEntry: {
-          toolName: "write_cells",
-          toolCallId,
-          blocked: false,
-          outputAddress: fullAddr,
-          changedCount: successResult.details.changes?.changedCount ?? 0,
-          changes: successResult.details.changes?.sample ?? [],
-        },
-        recovery: {
-          result: successResult,
-          appendRecoverySnapshot: () => backupBefore
-            ? resolvedDependencies.appendRecoverySnapshot({
-              toolName: "write_cells",
-              toolCallId,
-              address: fullAddr,
-              changedCount: successResult.details.changes?.changedCount ?? 0,
-              beforeValues: backupBefore.values,
-              beforeFormulas: backupBefore.formulas,
-              ...(outcome.verification?.formulas ? { afterFormulas: outcome.verification.formulas } : {}),
-            })
-            : Promise.resolve(null),
-          appendResultNote: appendMutationResultNote,
-          ...backupUnavailable(backupBefore !== null, block, fullAddr),
-        },
-      });
-
-      return successResult;
-    },
+    execute: (toolCallId, params, signal) => execute(toolCallId, params, signal),
   };
 }
 
@@ -520,24 +531,28 @@ export function validateFormula(formula: string): string | null {
 
   if (body.trim().length === 0) return "Empty formula";
 
-  const quoteCount = (body.match(/"/g) || []).length;
-  if (quoteCount % 2 !== 0) return "Unbalanced quotes";
-
   let depth = 0;
-  let inString = false;
+  let quote: '"' | "'" | null = null;
   for (let i = 0; i < body.length; i++) {
     const ch = body[i];
-    if (ch === '"') {
-      inString = !inString;
+    if (quote !== null) {
+      if (ch === quote) {
+        if (body[i + 1] === quote) i++;
+        else quote = null;
+      }
       continue;
     }
-    if (inString) continue;
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
     if (ch === "(") depth += 1;
     if (ch === ")") {
       depth -= 1;
       if (depth < 0) return "Unbalanced parentheses";
     }
   }
+  if (quote !== null) return "Unbalanced quotes";
   if (depth !== 0) return "Unbalanced parentheses";
 
   const trimmed = body.trim();

@@ -1,12 +1,13 @@
 import { Value } from "typebox/value";
-import { blockAddress, excelRun, intersectBlocks, qualifiedAddress } from "../excel/helpers.js";
+import { blockAddress, excelRun, intersectBlocks, parseRangeRef, qualifiedAddress } from "../excel/helpers.js";
+import { readFormulaMask } from "../excel/formula-mask.js";
 import { cellValueGridSchema } from "../utils/format.js";
 
 const MAX_COLUMNS = 80;
 const MAX_CELLS = 20_000;
 const MAX_FINDINGS = 24;
 
-export async function buildFormulaPatternOverview(sheetName: string): Promise<string> {
+export async function buildFormulaPatternOverview(sheetName: string, requestedAddress?: string): Promise<string> {
   return excelRun(async (context) => {
     const sheet = context.workbook.worksheets.getItemOrNullObject(sheetName);
     sheet.load("name");
@@ -14,37 +15,26 @@ export async function buildFormulaPatternOverview(sheetName: string): Promise<st
     if (sheet.isNullObject) throw new Error("Worksheet not found.");
     const used = sheet.getUsedRangeOrNullObject(true);
     used.load("rowIndex,columnIndex,rowCount,columnCount");
+    const requestedRef = requestedAddress ? parseRangeRef(requestedAddress) : undefined;
+    if (requestedRef?.sheet !== undefined) throw new Error("Supply an unqualified range on the named worksheet.");
+    const requested = requestedRef ? sheet.getRange(requestedRef.address) : null;
+    if (requested) requested.load("rowIndex,columnIndex,rowCount,columnCount");
     await context.sync();
     if (used.isNullObject) return "No populated range on this sheet.";
 
-    const columnCount = Math.min(MAX_COLUMNS, used.columnCount);
-    const rowCount = Math.min(Math.floor(MAX_CELLS / columnCount), used.rowCount);
-    const { rowIndex, columnIndex } = used;
+    const target = requested ? intersectBlocks(used, requested) : used;
+    if (!target) return "No populated used range intersects the requested range.";
+    const columnCount = Math.min(MAX_COLUMNS, target.columnCount);
+    const rowCount = Math.min(Math.floor(MAX_CELLS / columnCount), target.rowCount);
+    const { rowIndex, columnIndex } = target;
     const scan = { rowIndex, columnIndex, rowCount, columnCount };
     const range = sheet.getRangeByIndexes(rowIndex, columnIndex, rowCount, columnCount);
-    if (typeof range.getSpecialCellsOrNullObject !== "function") {
-      throw new Error("Formula-pattern analysis requires ExcelApi 1.9 or newer.");
-    }
     range.load("formulasR1C1");
-    const formulas = range.getSpecialCellsOrNullObject("Formulas");
-    await context.sync();
+    const mask = await readFormulaMask(context, range, scan);
+    if (!mask) throw new Error("Formula-pattern analysis requires ExcelApi 1.9 or newer.");
     const cells = Value.Parse(cellValueGridSchema, range.formulasR1C1);
     if (cells.length !== rowCount || cells.some((row) => row.length !== columnCount)) {
       throw new Error("Excel returned an incomplete formula grid.");
-    }
-
-    const mask = new Uint8Array(rowCount * columnCount);
-    if (!formulas.isNullObject) {
-      formulas.areas.load("items/rowIndex,items/columnIndex,items/rowCount,items/columnCount");
-      await context.sync();
-      for (const area of formulas.areas.items) {
-        const block = intersectBlocks(scan, area);
-        if (!block) continue;
-        for (let r = block.rowIndex - rowIndex; r < block.rowIndex - rowIndex + block.rowCount; r++) {
-          const start = r * columnCount + block.columnIndex - columnIndex;
-          mask.fill(1, start, start + block.columnCount);
-        }
-      }
     }
 
     const address = (r: number, c: number, rows = 1, cols = 1) =>
@@ -100,8 +90,8 @@ export async function buildFormulaPatternOverview(sheetName: string): Promise<st
     }
 
     const candidates = [...breaks].filter(([, value]) => !value.conflict);
-    const coverage = rowCount === used.rowCount && columnCount === used.columnCount
-      ? "Complete for the populated used range."
+    const coverage = rowCount === target.rowCount && columnCount === target.columnCount
+      ? (requested ? "Complete for the populated part of the requested range." : "Complete for the populated used range.")
       : "Partial: cells outside this scan were not assessed.";
     return [
       `Formula-pattern scan: ${address(0, 0, rowCount, columnCount)}. ${coverage}`,

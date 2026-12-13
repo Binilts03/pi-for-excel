@@ -71,7 +71,7 @@ function cellCount(block: WriteBlock): number {
 export type SentCell =
   | { kind: "skip" }
   | { kind: "empty" }
-  | { kind: "formula"; formula: string }
+  | { kind: "formula"; formula: string; exact?: true }
   | { kind: "text"; text: string; literal: boolean }
   | { kind: "number"; value: number }
   | { kind: "boolean"; value: boolean };
@@ -82,7 +82,7 @@ export function classifySentValue(value: CellScalar): SentCell {
   if (typeof value === "boolean") return { kind: "boolean", value };
   if (typeof value !== "string") return { kind: "skip" };
   if (value === "") return { kind: "empty" };
-  if (value.startsWith("=")) return { kind: "formula", formula: value };
+  if (value.startsWith("=")) return { kind: "formula", formula: value, exact: true };
   if (value.startsWith("'")) return { kind: "text", text: value.slice(1), literal: true };
   return { kind: "text", text: value, literal: false };
 }
@@ -370,7 +370,8 @@ function compareCell(sent: SentCell, value: CellScalar, formula: CellScalar): Ce
     case "empty":
       return isEmptyCell(value, formula) ? "ok" : "not_written";
     case "formula":
-      return typeof formula === "string" && formula.startsWith("=") ? "ok" : "not_written";
+      if (typeof formula !== "string" || !formula.startsWith("=")) return "not_written";
+      return sent.exact && formula !== sent.formula ? "altered" : "ok";
     case "text": {
       if (isEmptyCell(value, formula)) return "not_written";
       if (typeof value === "string") return value === sent.text ? "ok" : "altered";
@@ -419,7 +420,7 @@ function diffRows(
       }
       const outcome = compareCell(sentCell, value, formula);
       if (outcome === "ok") continue;
-      const issue: CellIssue = { address, sent: sentPreview(sentCell), got: preview(value) };
+      const issue: CellIssue = { address, sent: sentPreview(sentCell), got: preview(sentCell.kind === "formula" && outcome === "altered" ? formula : value) };
       if (outcome === "not_written") into.notWritten.push(issue);
       else if (outcome === "converted") into.converted.push(issue);
       else into.altered.push(issue);

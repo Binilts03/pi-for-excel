@@ -327,7 +327,7 @@ function renderPagingNote(sheetName: string, target: CellBlock, page: CellBlock)
   const lastRow = page.rowIndex + page.rowCount;
   const targetLastRow = target.rowIndex + target.rowCount;
   if (page.rowCount < target.rowCount) {
-    const nextRows = Math.min(page.rowCount, targetLastRow - lastRow);
+    const nextRows = targetLastRow - lastRow;
     const next = blockAddress({ ...page, rowIndex: lastRow, rowCount: nextRows });
     lines.push(
       `Page: rows ${firstRow}-${lastRow} of ${target.rowIndex + 1}-${targetLastRow} ` +
@@ -339,7 +339,7 @@ function renderPagingNote(sheetName: string, target: CellBlock, page: CellBlock)
   if (page.columnCount < target.columnCount) {
     const nextColumn = page.columnIndex + page.columnCount;
     const nextColumns = Math.min(page.columnCount, target.columnIndex + target.columnCount - nextColumn);
-    const next = blockAddress({ ...page, columnIndex: nextColumn, columnCount: nextColumns });
+    const next = blockAddress({ ...target, columnIndex: nextColumn, columnCount: nextColumns });
     lines.push(
       `Columns ${colToLetter(page.columnIndex)}-${colToLetter(nextColumn - 1)} of ` +
       `${colToLetter(target.columnIndex)}-${colToLetter(target.columnIndex + target.columnCount - 1)}. ` +

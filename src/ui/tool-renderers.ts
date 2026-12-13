@@ -1,3 +1,4 @@
+import { readToolResultDetails } from "./tool-result-details.js";
 import type { ImageContent, TextContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import { t } from "../language/index.js";
 import { html, type TemplateResult } from "lit";
@@ -16,7 +17,6 @@ import {
   shouldShowBridgeSetupCard,
 } from "./bridge-setup-card.js";
 import {
-  decodeToolDetails,
   type ExcelToolDetails,
   type RecoveryCheckpointDetails,
   type WriteCellsDetails,
@@ -1104,7 +1104,7 @@ export function renderToolCardBody(
     `;
   }
 
-  const details = decodeToolDetails(result.details);
+  const details = readToolResultDetails(result);
   const { text, images } = splitToolResultContent(result);
   const standaloneImagePath = detectStandaloneImagePath(text);
   const json = tryFormatJsonOutput(text);
@@ -1174,7 +1174,7 @@ export function renderToolCardBody(
 }
 
 export function renderToolSetupCards(result: ToolResultMessage | undefined): TemplateResult | null {
-  const details = decodeToolDetails(result?.details);
+  const details = readToolResultDetails(result);
   if (details === undefined) return null;
   const mount = shouldShowSearchSetupCard(details) ? (el: HTMLElement) => mountSearchSetupCard(el, details)
     : shouldShowBridgeSetupCard(details) ? (el: HTMLElement) => mountBridgeSetupCard(el, details)

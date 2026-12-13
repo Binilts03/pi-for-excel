@@ -5,29 +5,30 @@ import { executeWpsGetWorkbookOverview } from "../src/tools/wps/workbook-tools.t
 
 type Grid = (string | number)[][];
 
-async function inspect(grid: Grid, formulaCoords: [number, number][], columns = grid[0]?.length ?? 0, rows = grid.length, supportsFormulaAreas = true) {
+async function inspect(grid: Grid, formulaCoords: [number, number][], columns = grid[0]?.length ?? 0, rows = grid.length, supportsFormulaAreas = true, range?: string) {
   const load = () => undefined;
   const readRange = (rowIndex: number, columnIndex: number, rowCount: number, columnCount: number) => ({
     load,
     formulasR1C1: Array.from({length: rowCount}, (_, r) =>
-      Array.from({length: columnCount}, (_, c) => grid[r]?.[c] ?? "")),
+      Array.from({length: columnCount}, (_, c) => grid[rowIndex - 1 + r]?.[columnIndex - 2 + c] ?? "")),
     ...(supportsFormulaAreas ? { getSpecialCellsOrNullObject: () => ({
       isNullObject: formulaCoords.length === 0,
       areas: {load, items: formulaCoords.map(([r, c]) => ({
-        rowIndex: rowIndex + r, columnIndex: columnIndex + c, rowCount: 1, columnCount: 1,
+        rowIndex: 1 + r, columnIndex: 2 + c, rowCount: 1, columnCount: 1,
       }))},
     }) } : {}),
   });
   const context = {
     workbook: {worksheets: {getItemOrNullObject: () => ({
       name: "Model", isNullObject: false, load, getRangeByIndexes: readRange,
+      getRange: () => ({load,rowIndex:3,columnIndex:2,rowCount:2,columnCount:1}),
       getUsedRangeOrNullObject: () => ({load, rowIndex: 1, columnIndex: 2, rowCount: rows, columnCount: columns, isNullObject: rows === 0}),
     })}}, sync: () => Promise.resolve(),
   };
   const previous: unknown = Reflect.get(globalThis, "Excel");
   Reflect.set(globalThis, "Excel", {run: <T>(fn: (input: typeof context) => Promise<T>) => fn(context)});
   try {
-    return await createGetWorkbookOverviewTool().execute("read-patterns", {sheet: "Model", analysis: "formula_patterns"});
+    return await createGetWorkbookOverviewTool().execute("read-patterns", {sheet: "Model", analysis: "formula_patterns", ...(range ? {range} : {})});
   } finally {
     if (previous === undefined) Reflect.deleteProperty(globalThis, "Excel");
     else Reflect.set(globalThis, "Excel", previous);
@@ -77,4 +78,10 @@ void test("Excel requires a named sheet and WPS reports the option as unsupporte
   assert.match(JSON.stringify(excel.content), /requires a worksheet name/);
   assert.equal(wps.isError, true);
   assert.match(JSON.stringify(wps.content), /not available on WPS/);
+});
+
+void test("formula patterns can inspect a selected range rather than the sheet prefix", async () => {
+  const result = await inspect([[1],[2],["=1"],["=1"]], [[2,0],[3,0]], 1, 4, true, "C4:C5");
+  assert.match(JSON.stringify(result.content), /Model!C4:C5/);
+  assert.doesNotMatch(JSON.stringify(result.content), /Model!C2/);
 });

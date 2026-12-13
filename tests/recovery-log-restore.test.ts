@@ -334,3 +334,26 @@ void test("restore without an inverse consumes the source backup in the captured
   assert.equal(result.inverseSnapshotId, null);
   assert.equal(await settings.recovery.read(snapshot.id, "url_sha256:source"), null, "used source backup must be deleted from its captured scope");
 });
+
+void test("restore preview distinguishes no later edits from missing or incomplete verification", async () => {
+  const store = createInMemorySettingsStore();
+  let current: string[][] = [["after"]];
+  const log = new WorkbookRecoveryLog({
+    getStore: () => Promise.resolve(store.recovery),
+    getWorkbookContext: (): Promise<WorkbookContext> => Promise.resolve({
+      workbookId: "url_sha256:target", workbookName: "Target.xlsx", source: "document.url",
+    }),
+    readRangeFormulas: () => Promise.resolve(current),
+  });
+  const args = { toolName: "write_cells", toolCallId: "compare", address: "Sheet1!A1", changedCount: 1, beforeValues: [["before"]], beforeFormulas: [["before"]] };
+  const saved = await log.append({ ...args, afterFormulas: [["after"]] });
+  const legacy = await log.append({ ...args, toolCallId: "legacy" });
+  assert.ok(saved && legacy);
+  assert.equal((await log.previewRestore(legacy.id)).comparison, "unavailable");
+  assert.equal((await log.previewRestore(saved.id)).comparison, "checked");
+  assert.equal((await log.previewRestore(saved.id)).laterEdits, null);
+  current = [["different"]];
+  assert.equal((await log.previewRestore(saved.id)).laterEdits?.count, 1);
+  current = [[]];
+  assert.equal((await log.previewRestore(saved.id)).comparison, "unavailable");
+});
