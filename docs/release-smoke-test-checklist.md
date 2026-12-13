@@ -24,7 +24,7 @@ This checklist maps directly to issue [#179](https://github.com/tmustier/pi-for-
 
 ## Prerequisites
 
-- Built from latest `origin/main`
+- Built from the exact candidate commit; verify the sideloaded taskpane serves that build, not an upstream or cached manifest
 - Excel add-in sideloaded from `https://localhost:3141`
 - `npm ci`
 - Local cert trusted (`mkcert` flow)
@@ -65,6 +65,17 @@ If churn is unexpected, treat as a release blocker until explained or fixed.
 - macOS Excel Desktop: **required**
 - Windows Excel Desktop: **required (at least one pass)**
 - Excel Web: optional sanity pass
+
+## Workbook-native release gate
+
+For changes to the Inspect, Confirm, planning, or recovery paths, run the following on Excel desktop and Excel on the web before claiming support. Use a synthetic workbook and read its final state independently of Pi's reply.
+
+- **Inspect:** reconciliation produces its expected counts and control totals; a write request does not alter the workbook.
+- **Plan:** a formula repair uses the supplied seed; an ID such as `00123` remains text. Planning leaves the source range unchanged.
+- **Confirm:** review all proposed cells across pages. Decline once, then change a target cell before approval and verify that Pi refuses the stale edit. Approve a fresh preview and check actual formulas and untouched control cells.
+- **Undo:** verify literal formula-looking text, leading zeroes, actual formulas, and blank cells. Then edit a target while a restore confirmation is open and verify the later edit and the original backup are preserved.
+
+Record Excel host, version, exact add-in build, evidence, and any blocked cases. A mock-host or Chromium-only run does not count. Keep WPS as a separate matrix with its own declared capabilities.
 
 ## Evidence table template
 

@@ -433,9 +433,13 @@ export function executeWpsGetWorkbookOverview(
   rawParams: unknown,
 ): Promise<AgentToolResult<undefined>> {
   try {
-    if (typeof rawParams === "object" && rawParams !== null && "analysis" in rawParams && (rawParams.analysis === "formula_patterns" || rawParams.analysis === "data_quality")) {
+    if (typeof rawParams === "object" && rawParams !== null && "analysis" in rawParams && (rawParams.analysis === "formula_patterns" || rawParams.analysis === "data_quality" || rawParams.analysis === "reconcile")) {
       return Promise.resolve({
-        content: [{ type: "text", text: rawParams.analysis === "formula_patterns" ? "Formula-pattern analysis is not available on WPS." : "Data-quality analysis is not available on WPS." }],
+        content: [{ type: "text", text: rawParams.analysis === "formula_patterns"
+          ? "Formula-pattern analysis is not available on WPS."
+          : rawParams.analysis === "data_quality"
+            ? "Data-quality analysis is not available on WPS."
+            : "Reconciliation is not available on WPS." }],
         details: undefined,
         isError: true,
       });

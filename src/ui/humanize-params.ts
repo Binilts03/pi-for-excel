@@ -675,6 +675,15 @@ function humanizeViewSettings(p: Record<string, unknown>): ParamItem[] {
   return items;
 }
 
+function humanizePlanSheetChanges(p: Record<string, unknown>): ParamItem[] {
+  const items: ParamItem[] = [];
+  if (p.sheet) items.push({ label: l("Sheet"), value: str(p.sheet) });
+  if (p.range) items.push({ label: l("Range"), value: cellRefs(str(p.range), Infinity) });
+  if (p.seed) items.push({ label: l("Cell"), value: cellRefs(str(p.seed), Infinity) });
+  if (p.cleanup_type) items.push({ label: l("Type"), value: str(p.cleanup_type).replace(/_/g, " ") });
+  return items;
+}
+
 function humanizeGetWorkbookOverview(p: Record<string, unknown>): ParamItem[] {
   const items: ParamItem[] = [];
 
@@ -1021,6 +1030,7 @@ const CORE_HUMANIZERS = {
   explain_formula: humanizeExplainFormula,
   view_settings: humanizeViewSettings,
   get_workbook_overview: humanizeGetWorkbookOverview,
+  plan_sheet_changes: humanizePlanSheetChanges,
   comments: humanizeComments,
   instructions: humanizeInstructions,
   conventions: humanizeConventions,

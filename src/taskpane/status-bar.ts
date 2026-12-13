@@ -6,7 +6,7 @@ import { showToast } from "../ui/toast.js";
 import { escapeAttr, escapeHtml, setSafeInnerHTML } from "../utils/html.js";
 import { formatUsageForStatusBar, isDebugEnabled } from "../debug/debug.js";
 import { estimateContextTokens } from "../utils/context-tokens.js";
-import type { ExecutionMode } from "../execution/mode.js";
+import { formatExecutionModeLabel, type ExecutionMode } from "../execution/mode.js";
 import {
   getStatusContextHealth,
   STATUS_CONTEXT_DESC_ATTR,
@@ -134,10 +134,10 @@ function renderStatusBar(
 
   const modeIsAuto = executionMode === "yolo";
   const modeBadgeClass = modeIsAuto ? " pi-status-mode--auto" : " pi-status-mode--confirm";
-  const modeLabel = modeIsAuto ? t("status.mode.auto") : t("status.mode.confirm");
+  const modeLabel = formatExecutionModeLabel(executionMode);
   const modeTooltip = modeIsAuto
     ? t("status.mode.auto.tooltip")
-    : t("status.mode.confirm.tooltip");
+    : executionMode === "inspect" ? t("status.mode.inspect.tooltip") : t("status.mode.confirm.tooltip");
   const modeBadge = `<button type="button" aria-haspopup="menu" class="pi-status-mode pi-status-clickable pi-status-tooltip--right${modeBadgeClass}" data-tooltip="${escapeAttr(modeTooltip)}"><span>${escapeHtml(modeLabel)}</span><span class="pi-status-affordance" aria-hidden="true">${affordanceChevronSvg}</span></button>`;
 
   const thinkingTooltip = escapeAttr(

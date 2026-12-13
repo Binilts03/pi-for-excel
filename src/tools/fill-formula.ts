@@ -282,6 +282,7 @@ export function createFillFormulaTool(attribution: RecoveryAttribution = {}): Ag
             changedCount: toolResult.details.changes?.changedCount ?? 0,
             beforeValues: before.values,
             beforeFormulas: before.formulas,
+            ...(before.literalFormulaCells ? { literalFormulaCells: before.literalFormulaCells } : {}),
             ...(verification?.formulas ? { afterFormulas: verification.formulas } : {}),
           })
           : Promise.resolve(null),

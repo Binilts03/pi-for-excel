@@ -1,3 +1,4 @@
+import { ambiguousFormulaIndexes, literalFormulaIndexes } from "../../workbook/recovery/grid.js";
 import { readFormulaMask } from "../../excel/formula-mask.js";
 import { isExcelError } from "../../utils/format.js";
 import {
@@ -110,7 +111,7 @@ export interface WriteTargetInspection {
   calculationMode: string | null;
   sheetProtected: boolean;
   targetUnlocked: boolean;
-  before: { values: CellScalar[][]; formulas: CellScalar[][] } | null;
+  before: { values: CellScalar[][]; formulas: CellScalar[][]; formulaMask?: Uint8Array; literalFormulaCells?: number[] } | null;
   occupiedAddress: string | null;
   occupiedCount: number;
   mergeConflicts: MergeConflict[];
@@ -230,7 +231,26 @@ export async function inspectWriteTarget(
     }
   }
 
-  const before = small ? { values: toCellGrid(target.values), formulas: toCellGrid(target.formulas) } : null;
+  const before: WriteTargetInspection["before"] = small
+    ? { values: toCellGrid(target.values), formulas: toCellGrid(target.formulas) }
+    : null;
+  if (before) {
+    const ambiguous = ambiguousFormulaIndexes(before.values, before.formulas);
+    if (ambiguous.length) {
+      try {
+        const mask = await readFormulaMask(context, target, {
+          rowIndex: block.startRow - 1, columnIndex: block.startCol,
+          rowCount: block.rowCount, columnCount: block.columnCount,
+        });
+        if (mask) {
+          before.formulaMask = mask;
+          before.literalFormulaCells = literalFormulaIndexes(ambiguous, mask) ?? [];
+        }
+      } catch {
+        checkNotes.push("Formula identity could not be captured; recovery for formula-looking cells may be unavailable.");
+      }
+    }
+  }
   const occupiedCount = before
     ? countOccupiedCells(before.values, before.formulas)
     : used && !used.isNullObject ? used.cellCount : 0;

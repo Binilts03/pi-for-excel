@@ -36,6 +36,11 @@ const CORE_TOOL_CAPABILITY_METADATA = {
     category: "read",
     promptDescription: "structural blueprint (sheets, headers, named ranges, tables); optional sheet-level detail for charts, pivots, shapes",
   },
+  plan_sheet_changes: {
+    tier: "core",
+    category: "read",
+    promptDescription: "preview single-column formula repair from a user-trusted seed or explicit typed cleanup without writing (Excel only)",
+  },
   read_range: {
     tier: "core",
     category: "read",
@@ -281,6 +286,7 @@ export interface ToolUiMetadata {
 export const TOOL_UI_METADATA = {
   get_workbook_overview: { renderer: true, humanizer: true },
   read_range: { renderer: true, humanizer: true },
+  plan_sheet_changes: { renderer: true, humanizer: true },
   write_cells: { renderer: true, humanizer: true },
   fill_formula: { renderer: true, humanizer: true },
   search_workbook: { renderer: true, humanizer: true },

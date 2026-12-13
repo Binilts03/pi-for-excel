@@ -974,6 +974,10 @@ const TOOL_DESCRIPTION_HANDLERS = {
     action: "Overview",
     detail: (params.sheet as string | undefined) ?? t("tool-card.overview.workbook"),
   }),
+  plan_sheet_changes: ({ params, range }) => ({
+    action: t("tools.planSheetChanges"),
+    detail: [params.sheet, range].filter((part) => typeof part === "string" && part).join(" · "),
+  }),
   write_cells: describeWriteCells,
   fill_formula: describeFillFormula,
   python_transform_range: describePythonTransform,

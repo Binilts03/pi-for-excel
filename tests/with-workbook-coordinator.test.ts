@@ -679,3 +679,47 @@ void test("Auto still asks for unbackable deletes, before taking the write lock"
     assert.equal(coordinator.writeCalls.length, 0);
   }
 });
+
+void test("Inspect allows workbook reads but refuses direct code, local tools and workbook writes", async () => {
+  const coordinator = new FakeCoordinator();
+  let executed = 0;
+  let prompts = 0;
+  const contextProvider = createContextProvider("url_sha256:inspect");
+  const wrap = (name: string) => wrapSingleTool({
+    tool: makeTool(name, () => {
+      executed++;
+      return Promise.resolve({ content: [{ type: "text", text: "ran" }], details: { echo: name } });
+    }),
+    coordinator, contextProvider, mutationEvents: [], invalidatedWorkbookIds: [],
+    executionPolicy: {
+      getExecutionMode: () => Promise.resolve("inspect"),
+      requestToolApproval: () => { prompts++; return Promise.resolve(true); },
+    },
+  });
+  await wrap("read_range").execute("inspect-read", { range: "Sheet1!A1" });
+  for (const name of ["write_cells", "execute_office_js", "execute_wps_js", "python_run", "python_transform_range", "mcp", "extensions_manager", "custom_extension", "workbook_history", "files", "tmux"]) {
+    await assert.rejects(() => wrap(name).execute(name, { range: "Sheet1!A1", action: "restore" }), /Inspect mode/u, name);
+  }
+  assert.equal(executed, 1);
+  assert.equal(prompts, 0);
+  assert.equal(coordinator.writeCalls.length, 0);
+});
+
+void test("switching to Inspect while approval is pending refuses the queued edit", async () => {
+  let mode: "safe" | "inspect" = "safe";
+  let executed = false;
+  const wrapped = wrapSingleTool({
+    tool: makeTool("write_cells", () => {
+      executed = true;
+      return Promise.resolve({ content: [{ type: "text", text: "ran" }], details: { echo: "write" } });
+    }),
+    coordinator: new FakeCoordinator(), contextProvider: createContextProvider("url_sha256:inspect"),
+    mutationEvents: [], invalidatedWorkbookIds: [],
+    executionPolicy: {
+      getExecutionMode: () => Promise.resolve(mode),
+      requestToolApproval: () => { mode = "inspect"; return Promise.resolve(true); },
+    },
+  });
+  await assert.rejects(() => wrapped.execute("late-approval", { range: "Sheet1!A1" }), /Inspect mode/u);
+  assert.equal(executed, false);
+});

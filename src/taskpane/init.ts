@@ -64,6 +64,7 @@ import { withStopResults } from "../tools/tool-stopped.js";
 import {
   withWorkbookCoordinator,
 } from "../tools/with-workbook-coordinator.js";
+import { isInspectionTool } from "../tools/execution-policy.js";
 import { registerBuiltins } from "../commands/builtins.js";
 import { ExtensionRuntimeManager } from "../extensions/runtime-manager.js";
 import {
@@ -350,11 +351,17 @@ export async function initTaskpane(opts: {
 
   changeTracker.start().catch(() => {});
 
-  const streamFn = createOfficeStreamFn(
+  const officeStreamFn = createOfficeStreamFn(
     getConfiguredProxyUrl,
     modelRuntime.models,
     (providerId) => modelRuntime.providerRoute(providerId),
   );
+  const streamFn: typeof officeStreamFn = async (model, context, options) => {
+    if (modelRuntime.isExtensionProvider(model.provider) && await executionModeController.readMode() === "inspect") {
+      throw new Error("Inspect mode does not run extension providers. Select a built-in or custom-gateway model.");
+    }
+    return officeStreamFn(model, context, options);
+  };
 
   const workbookCoordinator = createWorkbookCoordinator();
 
@@ -396,6 +403,8 @@ export async function initTaskpane(opts: {
   };
 
   const getExecutionMode = (): ExecutionMode => executionModeController.getMode();
+  const readLegacyApprovalMode = async (): Promise<"yolo" | "safe"> =>
+    await executionModeController.readMode() === "yolo" ? "yolo" : "safe";
 
   const setExecutionMode = async (mode: ExecutionMode): Promise<void> => {
     await executionModeController.setMode(mode);
@@ -1056,7 +1065,8 @@ export async function initTaskpane(opts: {
         loadWebSearchProviderConfig(settings),
         supportsNativeWebSearch(model) ? providerKeys.get(model.provider).then(Boolean) : false,
       ]);
-      let activeIntegrationIds = configuredIntegrationIds;
+      const inspecting = getExecutionMode() === "inspect";
+      let activeIntegrationIds = inspecting ? [] : configuredIntegrationIds;
       if (!nativeAvailable && !getApiKeyForProvider(searchConfig) && !getApiKeyForProvider(searchConfig, "jina")) {
         activeIntegrationIds = activeIntegrationIds.filter((id) => id !== "web_search");
       }
@@ -1068,7 +1078,7 @@ export async function initTaskpane(opts: {
         getTurnId: (toolCallId) => turns.turnIdOf(toolCallId),
         skillReadCache: runtimeSkillReadCache,
         guidance: {
-          getExecutionMode: () => executionModeController.readMode(),
+          getExecutionMode: readLegacyApprovalMode,
           requestLocalChangeApproval: (request) => requestRuntimeToolApproval({
             title: request.title,
             message: request.message,
@@ -1080,11 +1090,11 @@ export async function initTaskpane(opts: {
         },
       }).filter(isRuntimeAgentTool);
 
-      const extensionTools = extensionManager.getRegisteredTools();
+      const extensionTools = inspecting ? [] : extensionManager.getRegisteredTools();
       const extensionToolRevision = extensionManager.getToolRevision();
 
       const runtimeTools = normalizeRuntimeTools([
-        ...coreTools,
+        ...coreTools.filter((tool) => !inspecting || isInspectionTool(tool.name)),
         ...createToolsForIntegrations(activeIntegrationIds, {
           getExecutionMode: () => executionModeController.readMode(),
           requestToolApproval: (request) => requestApproval({
@@ -1166,7 +1176,7 @@ export async function initTaskpane(opts: {
       );
 
       const gatedTools = await applyExperimentalToolGates(coordinatedTools, {
-        getExecutionMode: () => executionModeController.readMode(),
+        getExecutionMode: readLegacyApprovalMode,
         requestOfficeJsExecuteApproval: (request) => {
           const apiName = request.apiName ?? "Office.js";
           return requestRuntimeToolApproval({

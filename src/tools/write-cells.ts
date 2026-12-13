@@ -327,6 +327,7 @@ export function createWriteCellsTool(
             changedCount: successResult.details.changes?.changedCount ?? 0,
             beforeValues: backupBefore.values,
             beforeFormulas: backupBefore.formulas,
+            ...(backupBefore.literalFormulaCells ? { literalFormulaCells: backupBefore.literalFormulaCells } : {}),
             ...(outcome.verification?.formulas ? { afterFormulas: outcome.verification.formulas } : {}),
           })
           : Promise.resolve(null),
@@ -494,6 +495,7 @@ async function interruptedWrite(args: InterruptedWriteArgs): Promise<AgentToolRe
           changedCount,
           beforeValues: before.values,
           beforeFormulas: before.formulas,
+          ...(before.literalFormulaCells ? { literalFormulaCells: before.literalFormulaCells } : {}),
         })
         : Promise.resolve(null),
       appendResultNote: appendMutationResultNote,

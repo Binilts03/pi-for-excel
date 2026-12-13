@@ -57,6 +57,7 @@ export const PersistedWorkbookRecoverySnapshotSchema = Type.Union([
     beforeValues: RecoveryGridSchema,
     beforeFormulas: RecoveryGridSchema,
     afterFormulas: Type.Optional(RecoveryGridSchema),
+    literalFormulaCells: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }))),
   }),
   Type.Object({
     ...persistedSnapshotBase,
@@ -132,6 +133,9 @@ function toSnapshot(persisted: PersistedWorkbookRecoverySnapshot): WorkbookRecov
     snapshotKind: persisted.snapshotKind ?? "range_values",
   };
 
+  if ("literalFormulaCells" in persisted && persisted.literalFormulaCells !== undefined) {
+    snapshot.literalFormulaCells = [...persisted.literalFormulaCells];
+  }
   if ("afterFormulas" in persisted && persisted.afterFormulas !== undefined) {
     snapshot.afterFormulas = cloneGrid(persisted.afterFormulas);
   }
@@ -197,12 +201,12 @@ export function parsePersistedSnapshots(
 }
 
 function toPersistedSnapshot(snapshot: WorkbookRecoverySnapshot): PersistedWorkbookRecoverySnapshot {
-  const { snapshotKind: kind, beforeValues, beforeFormulas, afterFormulas, ...rest } = snapshot;
+  const { snapshotKind: kind, beforeValues, beforeFormulas, afterFormulas, literalFormulaCells, ...rest } = snapshot;
   const snapshotKind = kind ?? "range_values";
 
   switch (snapshotKind) {
     case "range_values":
-      return { ...rest, snapshotKind, beforeValues, beforeFormulas, ...(afterFormulas ? { afterFormulas } : {}) };
+      return { ...rest, snapshotKind, beforeValues, beforeFormulas, ...(afterFormulas ? { afterFormulas } : {}), ...(literalFormulaCells ? { literalFormulaCells } : {}) };
     case "format_cells_state":
       return { ...rest, snapshotKind, beforeValues, beforeFormulas, formatRangeState: requireState(snapshot.formatRangeState, snapshotKind) };
     case "modify_structure_state":

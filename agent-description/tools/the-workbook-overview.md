@@ -26,6 +26,22 @@ Without arguments (confirmed, abridged):
 
 With `{"sheet": "Dates"}` the agent got dimensions, headers and `### Preview (first 4 rows)` with column letters and row numbers.
 
+## Reconcile two ranges (Excel)
+
+For an exact, read-only tie-out, pass both named sheets and data ranges, excluding headers:
+
+```json
+{
+  "analysis": "reconcile",
+  "left": { "sheet": "Bank", "range": "A2:D100", "key_columns": [1, 2], "amount_column": 4 },
+  "right": { "sheet": "Ledger", "range": "B2:E120", "key_columns": [2, 1], "amount_column": 4 }
+}
+```
+
+Column numbers are relative to each range and key columns correspond in the order listed. Use the same signed integer unit on both sides (for example cents), not decimal currency values or text. Keys are exact strings or numbers, with no trimming or case conversion; blank, unsupported, and duplicate keys do not match. A pair with a missing or invalid amount does not match. The report ties out each side’s valid amounts between matched and unresolved rows, flags differing amounts, and shows up to 12 exception-row addresses per side without printing key values. It compares values as returned by Excel, without forcing recalculation or providing a transactional snapshot.
+
+Both ranges together may contain at most 20,000 cells, with at most 80 columns per range. Do not split a key population into pages: duplicates could span pages. Not available on WPS.
+
 ## The call, event by event
 
 ```mermaid

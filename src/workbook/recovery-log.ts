@@ -1,4 +1,5 @@
 import { colToLetter, excelRun, getRange, parseCell, parseRangeRef, qualifiedAddress } from "../excel/helpers.js";
+import { readFormulaMask } from "../excel/formula-mask.js";
 import { runMutation } from "../tools/mutation/run-mutation.js";
 import { getWorkbookContext, type WorkbookContext } from "./context.js";
 import type { DocumentInstanceIdentity } from "../host/document-instance.js";
@@ -38,11 +39,14 @@ import {
   type RecoveryModifyStructureState,
 } from "./recovery-states.js";
 import {
+  ambiguousFormulaIndexes,
   cloneGrid,
   gridStats,
+  literalFormulaIndexes,
   normalizeFormula,
+  rangeRestoreMatches,
   rowLength,
-  toRestoreValues,
+  toRangeRestoreValues,
   valueAt,
 } from "./recovery/grid.js";
 import { getErrorMessage } from "../utils/errors.js";
@@ -84,6 +88,7 @@ export interface WorkbookRecoverySnapshot {
   cellCount: number;
   beforeValues: unknown[][];
   beforeFormulas: unknown[][];
+  literalFormulaCells?: number[];
   afterFormulas?: unknown[][];
   snapshotKind?: WorkbookRecoverySnapshotKind;
   formatRangeState?: RecoveryFormatRangeState;
@@ -104,6 +109,7 @@ export interface AppendWorkbookRecoverySnapshotArgs {
   changedCount?: number;
   beforeValues: unknown[][];
   beforeFormulas: unknown[][];
+  literalFormulaCells?: number[];
   afterFormulas?: unknown[][];
   restoredFromSnapshotId?: string;
 }
@@ -170,6 +176,7 @@ export interface RestoreWorkbookRecoverySnapshotResult {
 interface WorkbookRangeState {
   values: unknown[][];
   formulas: unknown[][];
+  literalFormulaCells?: number[];
 }
 
 interface WorkbookRecoveryLogDependencies {
@@ -241,7 +248,7 @@ function defaultCreateId(): string {
 async function defaultApplySnapshot(address: string, values: unknown[][], reviewedCells?: string): Promise<WorkbookRangeState> {
   return runMutation<WorkbookRangeState>(async (context) => {
     const { range } = getRange(context, address);
-    range.load("values,formulas");
+    range.load("values,formulas,rowIndex,columnIndex,rowCount,columnCount");
     await context.sync();
 
     const beforeValues = cloneGrid(range.values);
@@ -249,12 +256,34 @@ async function defaultApplySnapshot(address: string, values: unknown[][], review
     if (reviewedCells !== undefined && JSON.stringify(beforeFormulas) !== reviewedCells) {
       throw new Error("Cells changed after restore review. Nothing was restored. Review the backup again.");
     }
+    const ambiguous = ambiguousFormulaIndexes(beforeValues, beforeFormulas);
+    const literalFormulaCells = ambiguous.length
+      ? literalFormulaIndexes(ambiguous, await readFormulaMask(context, range, range))
+      : [];
+    if (ambiguous.length && literalFormulaCells === undefined) {
+      throw new Error("The spreadsheet could not identify current formula-like cells for the inverse backup. Nothing was restored.");
+    }
     range.values = values;
     await context.sync();
+
+    const verificationError = "Excel may have applied the restore, but the result could not be verified. Inspect the workbook before retrying; the source backup was kept.";
+    try {
+      range.load("values,formulas");
+      await context.sync();
+      const afterValues = cloneGrid(range.values);
+      const afterFormulas = cloneGrid(range.formulas);
+      const mask = ambiguousFormulaIndexes(afterValues, afterFormulas).length
+        ? await readFormulaMask(context, range, range)
+        : null;
+      if (!rangeRestoreMatches(values, afterValues, afterFormulas, mask)) throw new Error(verificationError);
+    } catch {
+      throw new Error(verificationError);
+    }
 
     return {
       values: beforeValues,
       formulas: beforeFormulas,
+      ...(literalFormulaCells ? { literalFormulaCells } : {}),
     };
   });
 }
@@ -449,6 +478,7 @@ export class WorkbookRecoveryLog {
       cellCount: stats.cellCount,
       beforeValues: values,
       beforeFormulas: formulas,
+      ...(args.literalFormulaCells ? { literalFormulaCells: [...args.literalFormulaCells] } : {}),
       ...(args.turnId === undefined ? {} : { turnId: args.turnId }),
       ...(args.afterFormulas ? { afterFormulas: cloneGrid(args.afterFormulas) } : {}),
       snapshotKind: "range_values",
@@ -755,7 +785,7 @@ export class WorkbookRecoveryLog {
         appendCommentThreadSnapshot: keepRestoreOnAppendFailure((args: AppendCommentThreadRecoverySnapshotArgs, context) => this.appendCommentThreadWithContext(args, context)),
         appendChartSnapshot: keepRestoreOnAppendFailure((args: AppendChartRecoverySnapshotArgs, context) => this.appendChartWithContext(args, context)),
         applyChartSnapshot: this.dependencies.applyChartSnapshot,
-        toRestoreValues,
+        toRangeRestoreValues,
         countChangedCells,
       },
     });

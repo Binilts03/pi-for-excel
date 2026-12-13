@@ -3,6 +3,7 @@ import type { TSchema } from "typebox";
 
 import type { SpreadsheetHostKind } from "../host/index.js";
 import { createGetWorkbookOverviewTool } from "./get-workbook-overview.js";
+import { createPlanSheetChangesTool } from "./plan-sheet-changes.js";
 import { createReadRangeTool } from "./read-range.js";
 import { createWriteCellsTool } from "./write-cells.js";
 import { createFillFormulaTool } from "./fill-formula.js";
@@ -43,6 +44,7 @@ type CoreToolFactory = (options: CreateCoreToolsOptions) => AnyCoreTool;
 
 const CORE_TOOL_FACTORIES = {
   get_workbook_overview: () => createGetWorkbookOverviewTool(),
+  plan_sheet_changes: () => createPlanSheetChangesTool(),
   read_range: () => createReadRangeTool(),
   write_cells: (options) => createWriteCellsTool({}, options.recovery),
   fill_formula: (options) => createFillFormulaTool(options.recovery),

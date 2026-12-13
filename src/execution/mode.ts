@@ -1,14 +1,14 @@
 export const EXECUTION_MODE_SETTING_KEY = "execution.mode.v1";
 export const PI_EXECUTION_MODE_CHANGED_EVENT = "pi:execution-mode-changed";
 
-export type ExecutionMode = "yolo" | "safe";
+export type ExecutionMode = "yolo" | "safe" | "inspect";
 
 export interface ExecutionModeStore {
   get: (key: string) => Promise<unknown>;
   set: (key: string, value: unknown) => Promise<void>;
 }
 
-const EXECUTION_MODE_VALUES = new Set<ExecutionMode>(["yolo", "safe"]);
+const EXECUTION_MODE_VALUES = new Set<ExecutionMode>(["yolo", "safe", "inspect"]);
 
 export function isExecutionMode(value: unknown): value is ExecutionMode {
   return typeof value === "string" && EXECUTION_MODE_VALUES.has(value as ExecutionMode);
@@ -32,12 +32,13 @@ export async function setStoredExecutionMode(
 }
 
 export function toggleExecutionMode(mode: ExecutionMode): ExecutionMode {
-  return mode === "yolo" ? "safe" : "yolo";
+  return mode === "safe" ? "yolo" : "safe";
 }
 
 import { t } from "../language/index.js";
 
 export function formatExecutionModeLabel(mode: ExecutionMode): string {
+  if (mode === "inspect") return t("status.mode.inspect");
   return mode === "yolo" ? t("status.mode.auto") : t("status.mode.confirm");
 }
 

@@ -1,16 +1,44 @@
 import { cellAddress, qualifiedAddress } from "../../excel/helpers.js";
-import { blockAddress, type SentGrid, type WriteBlock, type WriteTargetInspection } from "./range-write.js";
+import { blockAddress, type SentCell, type SentGrid, type WriteBlock, type WriteTargetInspection } from "./range-write.js";
+
+type ReviewCellKind = "blank" | "clear" | "formula" | "ambiguous" | "literal" | "text" | "number" | "boolean" | "relative" | "unknown";
+
+export interface ReviewCell {
+  text: string;
+  kind: ReviewCellKind;
+}
 
 export interface CellWriteReview {
   address: string;
   count: number;
-  rows: Array<{ address: string; before: string; proposed: string | null }>;
+  rows: Array<{ address: string; before: ReviewCell; proposed: ReviewCell }>;
   kind: "write" | "fill";
 }
 
-function label(value: string | number | boolean | null | undefined): string {
-  const text = value == null ? "" : String(value);
-  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+type ReviewSnapshot = NonNullable<WriteTargetInspection["before"]> & { formulaMask?: Uint8Array };
+
+function beforeCell(state: ReviewSnapshot | null, row: number, col: number, index: number): ReviewCell {
+  const formula = state?.formulas[row]?.[col];
+  const value = state?.values[row]?.[col];
+  if (formula === undefined || value === undefined) return { text: "", kind: "unknown" };
+  if (typeof formula === "string" && formula.startsWith("=")) {
+    const presence = state?.formulaMask?.[index];
+    if (presence === 1 || (presence === undefined && formula !== value)) return { text: formula, kind: "formula" };
+    if (presence === undefined) return { text: formula, kind: "ambiguous" };
+  }
+  if (value === null || value === "") return { text: "", kind: "blank" };
+  if (typeof value === "string") return { text: value, kind: "text" };
+  return { text: String(value), kind: typeof value === "number" ? "number" : "boolean" };
+}
+
+function proposedCell(cell: Exclude<SentCell, { kind: "skip" }>, relativeFill: boolean): ReviewCell {
+  if (relativeFill) return { text: "", kind: "relative" };
+  switch (cell.kind) {
+    case "formula": return { text: cell.formula, kind: "formula" };
+    case "text": return { text: cell.text, kind: cell.literal ? "literal" : "text" };
+    case "empty": return { text: "", kind: "clear" };
+    default: return { text: String(cell.value), kind: cell.kind };
+  }
 }
 
 export function buildCellWriteReview(
@@ -20,33 +48,26 @@ export function buildCellWriteReview(
   kind: CellWriteReview["kind"],
 ): CellWriteReview {
   const rows: CellWriteReview["rows"] = [];
-  let count = 0;
   for (let r = 0; r < block.rowCount; r++) {
     for (let c = 0; c < block.columnCount; c++) {
       const cell = sent(r, c);
       if (cell.kind === "skip") continue;
-      count++;
-      if (rows.length === 12) continue;
-      const previous = inspection.before?.formulas[r]?.[c] ?? inspection.before?.values[r]?.[c];
-      const proposed = kind === "fill" && (r !== 0 || c !== 0) ? null
-        : cell.kind === "formula" ? cell.formula
-        : cell.kind === "text" ? (cell.literal ? `"${cell.text}"` : cell.text)
-        : cell.kind === "empty" ? "" : cell.value;
       rows.push({
         address: qualifiedAddress(inspection.sheetName, cellAddress(block.startCol + c, block.startRow + r)),
-        before: label(previous),
-        proposed: proposed === null ? null : label(proposed),
+        before: beforeCell(inspection.before, r, c, r * block.columnCount + c),
+        proposed: proposedCell(cell, kind === "fill" && (r !== 0 || c !== 0)),
       });
     }
   }
-  return { address: qualifiedAddress(inspection.sheetName, blockAddress(block)), count, rows, kind };
+  return { address: qualifiedAddress(inspection.sheetName, blockAddress(block)), count: rows.length, rows, kind };
 }
 
 export function sameReviewedCells(approved: WriteTargetInspection, current: WriteTargetInspection): boolean {
-  const expected = approved.before?.formulas;
-  const actual = current.before?.formulas;
-  return approved.sheetName === current.sheetName && expected !== undefined && actual !== undefined
-    && expected.length === actual.length
-    && expected.every((row, r) => row.length === actual[r]?.length && row.every((cell, c) =>
-      cell === actual[r]?.[c] && approved.before?.values[r]?.[c] === current.before?.values[r]?.[c]));
+  const expected: ReviewSnapshot | null = approved.before;
+  const actual: ReviewSnapshot | null = current.before;
+  return approved.sheetName === current.sheetName && expected !== null && actual !== null
+    && expected.formulas.length === actual.formulas.length
+    && expected.formulas.every((row, r) => row.length === actual.formulas[r]?.length && row.every((cell, c) =>
+      cell === actual.formulas[r]?.[c] && expected.values[r]?.[c] === actual.values[r]?.[c]
+      && expected.formulaMask?.[r * row.length + c] === actual.formulaMask?.[r * row.length + c]));
 }

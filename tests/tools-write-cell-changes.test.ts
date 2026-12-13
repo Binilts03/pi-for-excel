@@ -513,8 +513,8 @@ void test("review previews exact requested values and refuses an edit when a rev
     });
     assert.ok(plan && "review" in plan);
     assert.deepEqual(plan.review.rows, [
-      { address: "Sheet1!A1", before: "=Z1", proposed: "7" },
-      { address: "Sheet1!C1", before: "", proposed: "new" },
+      { address: "Sheet1!A1", before: { text: "=Z1", kind: "formula" }, proposed: { text: "7", kind: "number" } },
+      { address: "Sheet1!C1", before: { text: "", kind: "blank" }, proposed: { text: "new", kind: "text" } },
     ]);
     assert.equal(host.sheet("Sheet1").value("A1"), 2);
     assert.equal(host.sheet("Sheet1").value("C1"), "");
@@ -550,8 +550,8 @@ void test("fill review distinguishes the seed from references Excel will adjust"
     const tool = createFillFormulaTool();
     const plan = await tool.checkBeforeApproval?.("review-fill", { range: "Sheet1!B1:B2", formula: "=A1*2" });
     assert.ok(plan && "review" in plan);
-    assert.equal(plan.review.rows[0]?.proposed, "=A1*2");
-    assert.equal(plan.review.rows[1]?.proposed, null);
+    assert.deepEqual(plan.review.rows[0]?.proposed, { text: "=A1*2", kind: "formula" });
+    assert.deepEqual(plan.review.rows[1]?.proposed, { text: "", kind: "relative" });
   });
 });
 

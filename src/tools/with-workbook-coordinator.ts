@@ -12,6 +12,7 @@ import {
   getToolApprovalRequirement,
   getToolContextImpact,
   getToolExecutionMode,
+  isInspectionTool,
   type ToolContextImpact,
 } from "./execution-policy.js";
 import { isUnsupportedHostTool } from "./unsupported-host-tool.js";
@@ -175,6 +176,10 @@ function wrapTool<TParameters extends TSchema, TDetails>(
     signal: AbortSignal | undefined,
     onUpdate: AgentToolUpdateCallback<TDetails> | undefined,
   ): Promise<AgentToolResult<TDetails>> {
+    const executionMode = await executionPolicy.getExecutionMode?.() ?? "yolo";
+    if (executionMode === "inspect" && !isInspectionTool(tool.name)) {
+      throw new Error("Inspect mode only permits trusted workbook inspection and planning. Nothing was run.");
+    }
     if (mode === "mutate" && Value.Check(mutationTargetSchema, params)) {
       requireExplicitMutationTarget(tool.name, params);
     }
@@ -192,9 +197,6 @@ function wrapTool<TParameters extends TSchema, TDetails>(
     let approvedMutation = false;
     let runReviewed: ((signal?: AbortSignal) => Promise<AgentToolResult<TDetails>>) | undefined;
     let requirement = getToolApprovalRequirement(tool.name, params);
-    const executionMode = requirement === "none"
-      ? "yolo"
-      : await executionPolicy.getExecutionMode?.() ?? "yolo";
     if (tool.alwaysCheckBeforeApproval || requirement === "always" || requirement === "irreversible" || (requirement === "confirm_mode" && executionMode === "safe")) {
       const { checkBeforeApproval } = tool;
       const checked = checkBeforeApproval
@@ -247,6 +249,9 @@ function wrapTool<TParameters extends TSchema, TDetails>(
         throwIfAborted(signal, true);
         if (approvedMutation && await contextProvider.getWorkbookId() !== contextWorkbookId) {
           throw new Error("The workbook changed after review. No change was applied; review again.");
+        }
+        if (await executionPolicy.getExecutionMode?.() === "inspect") {
+          throw new Error("Inspect mode was selected before the edit ran. Nothing was changed.");
         }
         throwIfAborted(signal, true);
         const window: WorkbookWriteWindow = {

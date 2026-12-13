@@ -4,7 +4,7 @@ import { getUserRules, getWorkbookRules } from "../../../rules/store.js";
 import { getWorkbookContext } from "../../../workbook/context.js";
 
 import { listOpenAiGatewayConfigs } from "../../../auth/custom-gateways.js";
-import { PI_EXECUTION_MODE_CHANGED_EVENT, type ExecutionMode } from "../../../execution/mode.js";
+import { formatExecutionModeLabel, isExecutionMode, PI_EXECUTION_MODE_CHANGED_EVENT, type ExecutionMode } from "../../../execution/mode.js";
 import { getLanguage, t } from "../../../language/index.js";
 import {
   Archive,
@@ -96,54 +96,36 @@ function buildBehaviorGroup(ctx: SettingsPageContext): HTMLElement {
   const deps = getSettingsPagesDependencies();
   const group = createSettingsGroup(t("settings.group.behavior"));
 
-  const autoApply = createSettingToggleRow({
-    label: t("settings.section.execution.auto_mode"),
-    sublabel: t("settings.section.execution.auto_sublabel"),
-  });
-
   const getExecutionMode = deps.getExecutionMode;
   const setExecutionMode = deps.setExecutionMode;
-
-  if (!getExecutionMode || !setExecutionMode) {
-    autoApply.input.disabled = true;
-  } else {
-    let currentMode = getExecutionMode();
-    autoApply.input.checked = currentMode === "yolo";
-
-    autoApply.input.addEventListener("change", () => {
-      const nextMode: ExecutionMode = autoApply.input.checked ? "yolo" : "safe";
-      if (nextMode === currentMode) return;
-
-      autoApply.input.disabled = true;
-      void setExecutionMode(nextMode).then(
-        () => {
-          currentMode = nextMode;
-          showToast(nextMode === "yolo" ? t("settings.toast.auto_mode") : t("settings.toast.confirm_mode"));
-        },
-        () => {
-          autoApply.input.checked = currentMode === "yolo";
-          showToast(t("settings.toast.execution_failed"));
-        },
-      ).finally(() => {
-        autoApply.input.disabled = false;
+  const modes: ExecutionMode[] = ["inspect", "safe", "yolo"];
+  let currentMode = getExecutionMode?.() ?? "yolo";
+  const executionRow = createSettingSelectRow({
+    label: t("status-popovers.mode.title"),
+    sublabel: t("status-popovers.mode.inspectHint"),
+    value: currentMode,
+    options: modes.map((value) => ({ value, label: formatExecutionModeLabel(value) })),
+    onChange: (nextMode) => {
+      if (!setExecutionMode || !isExecutionMode(nextMode)) return;
+      executionRow.select.disabled = true;
+      void setExecutionMode(nextMode).catch(() => {
+        executionRow.select.value = currentMode;
+        showToast(t("settings.toast.execution_failed"));
+      }).finally(() => {
+        executionRow.select.disabled = false;
       });
-    });
-
-    const onExecutionModeChanged = (event: Event): void => {
-      if (!(event instanceof CustomEvent)) return;
-      const detail: unknown = event.detail;
-      if (!isRootPagePayloadShape(detail)) return;
-      const mode = detail.mode;
-      if (mode !== "yolo" && mode !== "safe") return;
-      currentMode = mode;
-      autoApply.input.checked = mode === "yolo";
-    };
-
-    document.addEventListener(PI_EXECUTION_MODE_CHANGED_EVENT, onExecutionModeChanged);
-    ctx.addCleanup(() => {
-      document.removeEventListener(PI_EXECUTION_MODE_CHANGED_EVENT, onExecutionModeChanged);
-    });
-  }
+    },
+  });
+  executionRow.select.disabled = !setExecutionMode;
+  const onExecutionModeChanged = (event: Event): void => {
+    if (!(event instanceof CustomEvent)) return;
+    const detail: unknown = event.detail;
+    if (!isRootPagePayloadShape(detail) || !isExecutionMode(detail.mode)) return;
+    currentMode = detail.mode;
+    executionRow.select.value = currentMode;
+  };
+  document.addEventListener(PI_EXECUTION_MODE_CHANGED_EVENT, onExecutionModeChanged);
+  ctx.addCleanup(() => document.removeEventListener(PI_EXECUTION_MODE_CHANGED_EVENT, onExecutionModeChanged));
 
   const languageRow = createSettingSelectRow({
     label: t("settings.section.language.label"),
@@ -226,7 +208,7 @@ function buildBehaviorGroup(ctx: SettingsPageContext): HTMLElement {
       showToast(t("settings.subscriptionWarning.failed"), { variant: "error" });
     }).finally(() => { subscriptionWarning.input.disabled = false; });
   });
-  group.list.append(autoApply.root, themeRow.root, subscriptionWarning.root, languageRow.root);
+  group.list.append(executionRow.root, themeRow.root, subscriptionWarning.root, languageRow.root);
   return group.root;
 }
 

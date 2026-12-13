@@ -384,6 +384,7 @@ export function toggleModePopover(opts: ModePopoverOptions): void {
   const modes: ReadonlyArray<{ mode: ExecutionMode; label: string; hint: string }> = [
     { mode: "yolo", label: t("status.mode.auto"), hint: t("status-popovers.mode.autoHint") },
     { mode: "safe", label: t("status.mode.confirm"), hint: t("status-popovers.mode.confirmHint") },
+    { mode: "inspect", label: t("status.mode.inspect"), hint: t("status-popovers.mode.inspectHint") },
   ];
 
   for (const entry of modes) {

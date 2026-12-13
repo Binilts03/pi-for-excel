@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { WorkbookRecoveryLog } from "../src/workbook/recovery-log.ts";
+import { createWriteCellsTool } from "../src/tools/write-cells.ts";
+import { FakeExcelHost, withFakeExcel } from "./fixtures/excel-write-host.ts";
 import type { WorkbookContext } from "../src/workbook/context.ts";
 import { type RecoveryCommentThreadState } from "../src/workbook/recovery-states.ts";
 import {
@@ -388,5 +390,101 @@ void test("a reviewed range restore refuses edits made after preview even when t
     const result = await log.restore(backup.id, {}, refreshed);
     assert.ok(result.inverseSnapshotId);
     assert.equal(sheet.value("A4"), 0);
+  });
+});
+
+void test("Excel write and undo preserve formula-shaped text, zero-padded identifiers, and actual formulas", async () => {
+  const settingsStore = createInMemorySettingsStore();
+  const log = new WorkbookRecoveryLog({
+    getStore: () => Promise.resolve(settingsStore.recovery),
+    getWorkbookContext: () => Promise.resolve({
+      workbookId: "url_sha256:typed",
+      workbookName: "Typed.xlsx",
+      source: "document.url" as const,
+    }),
+  });
+  const tool = createWriteCellsTool({
+    appendAuditEntry: () => Promise.resolve(),
+    appendRecoverySnapshot: (args) => log.append(args),
+  });
+  const host = new FakeExcelHost();
+  const sheet = host.sheet("Sheet1");
+  sheet.writeCell(0, 0, "'=2+2");
+  sheet.writeCell(0, 1, "'0042");
+  sheet.writeCell(0, 2, "=2+2");
+
+  await withFakeExcel(host, async () => {
+    await tool.execute("typed-roundtrip", {
+      start_cell: "Sheet1!A1", values: [["new", "next", "last"]], allow_overwrite: true,
+    });
+    const [backup] = await log.listForCurrentWorkbook();
+    assert.ok(backup);
+    assert.equal(sheet.value("A1"), "new");
+    const undone = await log.restore(backup.id);
+    assert.equal(sheet.value("A1"), "=2+2");
+    assert.equal(sheet.formula("A1"), "");
+    assert.equal(sheet.value("B1"), "0042");
+    assert.equal(sheet.formula("C1"), "=2+2");
+    assert.ok(undone.inverseSnapshotId);
+    await log.restore(undone.inverseSnapshotId);
+    assert.equal(sheet.value("A1"), "new");
+  });
+});
+
+void test("legacy formula-shaped text without native type evidence is not restored or discarded", async () => {
+  const settingsStore = createInMemorySettingsStore();
+  let applied = false;
+  const log = new WorkbookRecoveryLog({
+    getStore: () => Promise.resolve(settingsStore.recovery),
+    getWorkbookContext: () => Promise.resolve({
+      workbookId: "url_sha256:legacy-typed",
+      workbookName: "Typed.xlsx",
+      source: "document.url" as const,
+    }),
+    applySnapshot: () => {
+      applied = true;
+      return Promise.resolve({ values: [["current"]], formulas: [["current"]] });
+    },
+  });
+  const snapshot = await log.append({
+    toolName: "write_cells",
+    toolCallId: "legacy-ambiguous",
+    address: "Sheet1!A1",
+    beforeValues: [["=2+2"]],
+    beforeFormulas: [["=2+2"]],
+  });
+  assert.ok(snapshot);
+  await assert.rejects(log.restore(snapshot.id), /cannot distinguish formula-like text/iu);
+  assert.equal(applied, false);
+  assert.ok((await log.listForCurrentWorkbook()).some((entry) => entry.id === snapshot.id));
+});
+
+void test("an Excel restore mismatch keeps the original backup and does not claim success", async () => {
+  const settingsStore = createInMemorySettingsStore();
+  const log = new WorkbookRecoveryLog({
+    getStore: () => Promise.resolve(settingsStore.recovery),
+    getWorkbookContext: () => Promise.resolve({
+      workbookId: "url_sha256:mismatched",
+      workbookName: "Typed.xlsx",
+      source: "document.url" as const,
+    }),
+  });
+  const snapshot = await log.append({
+    toolName: "write_cells",
+    toolCallId: "mismatched-restore",
+    address: "Sheet1!A1",
+    beforeValues: [["0042"]],
+    beforeFormulas: [["0042"]],
+  });
+  assert.ok(snapshot);
+
+  const host = new FakeExcelHost();
+  const sheet = host.sheet("Sheet1");
+  host.afterWriteSync = () => sheet.writeCell(0, 0, 42);
+  await withFakeExcel(host, async () => {
+    await assert.rejects(log.restore(snapshot.id), /applied the restore, but the result could not be verified/iu);
+    assert.equal(sheet.value("A1"), 42);
+    const [retained] = await log.listForCurrentWorkbook();
+    assert.equal(retained?.id, snapshot.id);
   });
 });

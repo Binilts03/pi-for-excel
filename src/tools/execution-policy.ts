@@ -1,8 +1,22 @@
 export type ToolExecutionMode = "read" | "mutate";
 export type ToolContextImpact = "none" | "content" | "structure";
 
+const INSPECTION_TOOLS = new Set<string>([
+  "get_workbook_overview",
+  "read_range",
+  "search_workbook",
+  "trace_dependencies",
+  "explain_formula",
+  "plan_sheet_changes",
+]);
+
+export function isInspectionTool(name: string): boolean {
+  return INSPECTION_TOOLS.has(name);
+}
+
 const ALWAYS_READ_TOOLS = new Set<string>([
   "get_workbook_overview",
+  "plan_sheet_changes",
   "read_range",
   "search_workbook",
   "trace_dependencies",

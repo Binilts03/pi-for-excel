@@ -12,7 +12,7 @@ export interface SettingsCommandActions {
 }
 
 function modeUsageText(): string {
-  return "Usage: /yolo [on|off|toggle|status]";
+  return "Usage: /yolo [on|off|inspect|toggle|status]";
 }
 
 function modeDescription(mode: ExecutionMode): string {
@@ -20,6 +20,7 @@ function modeDescription(mode: ExecutionMode): string {
     return `${formatExecutionModeLabel(mode)} mode — Pi applies workbook changes immediately.`;
   }
 
+  if (mode === "inspect") return "Inspect mode — Pi can read and plan, but cannot edit.";
   return `${formatExecutionModeLabel(mode)} mode — Pi asks before each workbook change.`;
 }
 
@@ -30,6 +31,8 @@ function parseExecutionModeArg(input: string): "status" | "toggle" | ExecutionMo
   if (normalized === "status" || normalized === "show" || normalized === "get") {
     return "status";
   }
+
+  if (normalized === "inspect" || normalized === "plan") return "inspect";
 
   if (normalized === "toggle") {
     return "toggle";

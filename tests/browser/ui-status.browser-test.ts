@@ -334,3 +334,28 @@ void test("the setup card renders the seven bridge-result states", async () => {
     }
   });
 });
+
+void test("Inspect is discoverable and exposes trusted workbook readers instead of change tools", async () => {
+  await withTaskpane({ width: 380, height: 720 }, async (page) => {
+    const mode = page.locator(".pi-status-mode");
+    await mode.click();
+    await page.getByRole("menuitemradio", { name: /^Inspect/u }).click();
+    await mode.filter({ hasText: "Inspect" }).waitFor({ state: "visible" });
+    await page.waitForFunction(async (denied) => {
+      const modulePath = "/src/ui/pi-sidebar.ts";
+      const { PiSidebar } = await import(/* @vite-ignore */ modulePath) as typeof import("../../src/ui/pi-sidebar.ts");
+      const sidebar = document.querySelector("pi-sidebar");
+      if (!(sidebar instanceof PiSidebar)) return false;
+      const names = sidebar.agent?.state.tools.map(({ name }) => name) ?? [];
+      return names.includes("read_range") && denied.every((name) => !names.includes(name));
+    }, ["write_cells", "execute_office_js", "execute_wps_js", "python_run", "mcp", "extensions_manager", "workbook_history"]);
+    await mode.click();
+    await page.getByRole("menuitemradio", { name: /^Confirm/u }).click();
+    await page.waitForFunction(async () => {
+      const modulePath = "/src/ui/pi-sidebar.ts";
+      const { PiSidebar } = await import(/* @vite-ignore */ modulePath) as typeof import("../../src/ui/pi-sidebar.ts");
+      const sidebar = document.querySelector("pi-sidebar");
+      return sidebar instanceof PiSidebar && Boolean(sidebar.agent?.state.tools.some(({ name }) => name === "write_cells"));
+    });
+  });
+});

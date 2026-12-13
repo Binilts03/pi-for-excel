@@ -9,6 +9,7 @@ import { cellValueGridSchema, formatAsMarkdownTable, formatDisplayedCell, textGr
 import { collectRangeState, parseBlock, renderRangeState } from "./sheet-state.js";
 
 import { buildInspectionOverview } from "./formula-pattern-overview.js";
+import { reconciliationSideSchema, reconcileRanges } from "./reconciliation.js";
 
 const PREVIEW_ROWS = 5;
 const PREVIEW_COLUMNS = 20;
@@ -32,7 +33,9 @@ function formulaCellAddresses(address: string, limit: number): string[] {
 const schema = Type.Object({
   range: Type.Optional(Type.String({ description: "Unqualified A1 range on the named sheet, for formula_patterns or data_quality analysis. Required for data_quality." })),
   scan_scope: Type.Optional(Type.String({ description: "Unqualified original inspection range returned by the previous page. Supply it with each continuation range; formula analysis can read nearby cells inside it as evidence." })),
-  analysis: Type.Optional(StringEnum(["formula_patterns", "data_quality"], { description: "Read-only bounded analysis: copied formula runs and possible interruptions, or data-quality candidates in an explicit range." })),
+  analysis: Type.Optional(StringEnum(["formula_patterns", "data_quality", "reconcile"], { description: "Read-only bounded analysis: copied formula runs and possible interruptions, data-quality candidates in an explicit range, or exact reconciliation of left/right ranges." })),
+  left: Type.Optional(reconciliationSideSchema),
+  right: Type.Optional(reconciliationSideSchema),
   sheet: Type.Optional(
     Type.String({
       description:
@@ -55,7 +58,7 @@ export function createGetWorkbookOverviewTool(): AgentTool<typeof schema> {
       "conversation or when you need to understand the workbook's structure " +
       "before reading specific ranges. Optionally pass a sheet name for detailed " +
       "sheet-level info including objects, tables, named ranges, and a data preview. " +
-      "With a sheet and analysis=formula_patterns, report copied formula runs and possible breaks without writing. With a sheet, range and analysis=data_quality, report data-quality candidates without editing or returning raw values.",
+      "With a sheet and analysis=formula_patterns, report copied formula runs and possible breaks without writing. With a sheet, range and analysis=data_quality, report data-quality candidates without editing or returning raw values. Use analysis=reconcile with left and right to compare exact typed keys and tie out integer minor-unit amounts without writes.",
     parameters: schema,
     execute: async (
       _toolCallId: string,
@@ -63,6 +66,14 @@ export function createGetWorkbookOverviewTool(): AgentTool<typeof schema> {
       signal?: AbortSignal,
     ): Promise<AgentToolResult<undefined>> => {
       try {
+        if (params.analysis === "reconcile") {
+          if (params.sheet !== undefined || params.range !== undefined || params.scan_scope !== undefined) {
+            throw new Error("For reconciliation provide sheet/range only inside left and right; do not pass a scan scope.");
+          }
+          const text = await reconcileRanges(params.left, params.right, signal);
+          return { content: [{ type: "text", text }], details: undefined };
+        }
+        if (params.left || params.right) throw new Error("Left and right inputs require reconcile analysis.");
         if (params.analysis) {
           if (!params.sheet) throw new Error("Analysis requires a worksheet name.");
           if (params.analysis === "data_quality" && !params.range) throw new Error("Data-quality analysis requires an explicit range.");
@@ -80,7 +91,7 @@ export function createGetWorkbookOverviewTool(): AgentTool<typeof schema> {
       } catch (e) {
         return {
           content: [{ type: "text", text: `Error getting workbook overview: ${getErrorMessage(e)}` }],
-          ...(params.analysis || params.range || params.scan_scope ? { isError: true } : {}),
+          ...(params.analysis || params.range || params.scan_scope || params.left || params.right ? { isError: true } : {}),
           details: undefined,
         };
       }

@@ -1,5 +1,6 @@
 export const CORE_TOOL_NAMES = [
   "get_workbook_overview",
+  "plan_sheet_changes",
   "read_range",
   "write_cells",
   "fill_formula",

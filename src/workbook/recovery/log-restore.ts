@@ -23,6 +23,7 @@ import type {
 interface WorkbookRangeState {
   values: unknown[][];
   formulas: unknown[][];
+  literalFormulaCells?: number[];
 }
 
 interface CountChangedCellsArgs {
@@ -78,7 +79,7 @@ export interface RestoreWorkbookRecoverySnapshotDependencies {
     args: AppendChartRecoverySnapshotArgs,
     scope: RecoveryWorkbookScope,
   ) => Promise<WorkbookRecoverySnapshot | null>;
-  toRestoreValues: (values: unknown[][], formulas: unknown[][]) => unknown[][];
+  toRangeRestoreValues: (values: unknown[][], formulas: unknown[][], literalFormulaCells?: number[]) => unknown[][];
   countChangedCells: (args: CountChangedCellsArgs) => number;
 }
 
@@ -250,7 +251,7 @@ export async function restoreWorkbookRecoverySnapshot(
     };
   }
 
-  const restoreValues = dependencies.toRestoreValues(snapshot.beforeValues, snapshot.beforeFormulas);
+  const restoreValues = dependencies.toRangeRestoreValues(snapshot.beforeValues, snapshot.beforeFormulas, snapshot.literalFormulaCells);
   const currentState = await dependencies.applySnapshot(snapshot.address, restoreValues);
 
   const inverseChangedCount = dependencies.countChangedCells({
@@ -268,6 +269,7 @@ export async function restoreWorkbookRecoverySnapshot(
       changedCount: inverseChangedCount,
       beforeValues: currentState.values,
       beforeFormulas: currentState.formulas,
+      ...(currentState.literalFormulaCells ? { literalFormulaCells: currentState.literalFormulaCells } : {}),
       afterFormulas: snapshot.beforeFormulas,
       restoredFromSnapshotId: snapshot.id,
     },

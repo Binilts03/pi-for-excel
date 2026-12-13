@@ -56,6 +56,45 @@ export function normalizeFormula(raw: unknown): string | undefined {
   return trimmed;
 }
 
+export function ambiguousFormulaIndexes(values: readonly unknown[][], formulas: readonly unknown[][]): number[] {
+  const { cols } = gridStats(values, formulas);
+  return formulas.flatMap((row, r) => row.flatMap((entry, c) =>
+    typeof entry === "string" && entry.startsWith("=") && entry === valueAt(values, r, c)
+      ? [r * cols + c]
+      : [],
+  ));
+}
+
+export function literalFormulaIndexes(
+  ambiguous: readonly number[],
+  mask: Uint8Array | null | undefined,
+): number[] | undefined {
+  return mask ? ambiguous.filter((index) => mask[index] === 0) : undefined;
+}
+
+function escapeExcelText(value: string): string {
+  return /^[=+\-'\s]|^[0-9.]|^(true|false)$/iu.test(value) ? `'${value}` : value;
+}
+
+export function toRangeRestoreValues(
+  values: readonly unknown[][],
+  formulas: readonly unknown[][],
+  literalFormulaCells?: readonly number[],
+): unknown[][] {
+  const ambiguous = ambiguousFormulaIndexes(values, formulas);
+  if (ambiguous.length && literalFormulaCells === undefined) {
+    throw new Error("This backup cannot distinguish formula-like text from actual formulas. Nothing was restored; the backup was kept.");
+  }
+  const literal = new Set(literalFormulaCells);
+  const { rows, cols } = gridStats(values, formulas);
+  return Array.from({ length: rows }, (_, row) => Array.from({ length: cols }, (_, col) => {
+    const rawFormula = valueAt(formulas, row, col);
+    if (typeof rawFormula === "string" && rawFormula.startsWith("=") && !literal.has(row * cols + col)) return rawFormula;
+    const value = valueAt(values, row, col);
+    return typeof value === "string" ? escapeExcelText(value) : value;
+  }));
+}
+
 export function toRestoreValues(values: readonly unknown[][], formulas: readonly unknown[][]): unknown[][] {
   const { rows, cols } = gridStats(values, formulas);
   const restored: unknown[][] = [];
@@ -72,4 +111,26 @@ export function toRestoreValues(values: readonly unknown[][], formulas: readonly
   }
 
   return restored;
+}
+
+export function rangeRestoreMatches(
+  sent: readonly unknown[][],
+  values: readonly unknown[][],
+  formulas: readonly unknown[][],
+  mask: Uint8Array | null,
+): boolean {
+  const { rows, cols } = gridStats(values, formulas);
+  if (sent.length !== rows || sent.some((row) => row.length !== cols)) return false;
+  return sent.every((row, r) => row.every((input, c) => {
+    const rawFormula = valueAt(formulas, r, c);
+    const value = valueAt(values, r, c);
+    const actualFormula = typeof rawFormula === "string" && rawFormula.startsWith("=")
+      ? rawFormula !== value || (mask && mask[r * cols + c] === 1)
+      : false;
+    if (typeof input === "string" && input.startsWith("=")) {
+      return actualFormula === true && rawFormula === input;
+    }
+    const expected = typeof input === "string" && input.startsWith("'") ? input.slice(1) : input;
+    return actualFormula === false && (expected ?? "") === value;
+  }));
 }
