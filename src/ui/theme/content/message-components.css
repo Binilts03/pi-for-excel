@@ -98,6 +98,8 @@ markdown-block td {
 }
 
 markdown-block th {
+  overflow-wrap: break-word;
+  word-break: normal;
   background: var(--muted);
   font-weight: 600;
 }
