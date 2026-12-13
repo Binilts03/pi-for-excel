@@ -70,3 +70,46 @@ void test("custom gateway deletion persists only after overlay confirmation", as
     assert.equal(await settings.getByText("No custom gateways configured yet.", { exact: true }).isVisible(), true);
   });
 });
+
+void test("Ollama offers separate local and keyed cloud setup", async () => {
+  await withTaskpane(async (page) => {
+    const input = page.locator("pi-input textarea");
+    await input.fill("/settings");
+    await input.press("Enter");
+    const settings = page.locator("#pi-settings-overlay");
+    await settings.getByRole("button", { name: "Custom gateway" }).click();
+
+    await settings.getByRole("button", { name: "Use Ollama on this computer" }).click();
+    assert.equal(await settings.getByPlaceholder("https://your-gateway.example.com/v1").inputValue(), "http://127.0.0.1:11434/v1");
+    assert.equal(await settings.getByRole("checkbox", { name: /Connect directly/ }).isChecked(), true);
+    let discoveryCalls = 0;
+    await page.route("http://127.0.0.1:11434/v1/models", async (route) => {
+      assert.equal(route.request().method(), "GET");
+      assert.equal(await route.request().headerValue("authorization"), null);
+      discoveryCalls++;
+      await route.fulfill({
+        headers: { "Access-Control-Allow-Origin": new URL(page.url()).origin },
+        json: { data: [{ id: "fixture-local:7b" }] },
+      });
+    });
+    await settings.getByRole("button", { name: "Find installed models" }).click();
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[placeholder="model-id"]')?.value === "fixture-local:7b");
+    assert.equal(discoveryCalls, 1);
+    await settings.getByRole("button", { name: "Save gateway" }).click();
+    await settings.getByText("Ollama (local)", { exact: true }).waitFor();
+
+    await settings.getByRole("button", { name: "Use Ollama Cloud" }).click();
+    assert.equal(await settings.getByPlaceholder("https://your-gateway.example.com/v1").inputValue(), "https://ollama.com/v1");
+    await settings.getByPlaceholder("model-id").fill("fixture-cloud");
+    await settings.getByRole("button", { name: "Save gateway" }).click();
+    await settings.getByText("Ollama Cloud requires an API key.", { exact: true }).waitFor();
+    await settings.locator('input[type="password"]').fill("fixture-ollama-key");
+    await settings.getByRole("button", { name: "Save gateway" }).click();
+    await settings.getByText("Ollama Cloud", { exact: true }).waitFor();
+    assert.equal(await settings.getByText("fixture-ollama-key", { exact: true }).count(), 0);
+    await settings.getByRole("button", { name: "Use Ollama Cloud" }).click();
+    await settings.locator('input[type="password"]').fill("fixture-unsaved-cloud-key");
+    await settings.getByRole("button", { name: "Use Ollama on this computer" }).click();
+    assert.equal(await settings.locator('input[type="password"]').inputValue(), "");
+  });
+});

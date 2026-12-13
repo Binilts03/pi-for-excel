@@ -1,5 +1,4 @@
 import { Type, type Static } from "typebox";
-import { Value } from "typebox/value";
 
 import { colToLetter, parseCell } from "../excel/helpers.js";
 
@@ -9,7 +8,7 @@ export type CellValue = Static<typeof cellValueSchema>;
 
 export const cellValueGridSchema = Type.Refine(
   Type.Unsafe<CellValue[][]>({}),
-  (raw) => Array.isArray(raw) && raw.every((row) => Array.isArray(row) && row.every((cell) => Value.Check(cellValueSchema, cell))),
+  (raw) => Array.isArray(raw) && raw.every((row) => Array.isArray(row) && row.every((cell) => cell === null || typeof cell === "string" || typeof cell === "boolean" || (typeof cell === "number" && Number.isFinite(cell)))),
   () => "cell values must be a grid of strings, numbers, booleans or nulls",
 );
 

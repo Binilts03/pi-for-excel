@@ -33,7 +33,7 @@
   <div class="hero">
     <h1>A powerful, open-source agent inside&nbsp;Excel</h1>
     <p class="hero-sub">
-      If you use a &ldquo;coding&rdquo; agent to do research, write reports, or build things: you know they can do way more than write code. Pi for Excel puts some of that power inside your spreadsheets, where you can actually work with it interactively. No account needed: login with wherever you get your AI from.
+      If you use a &ldquo;coding&rdquo; agent to do research, write reports, or build things: you know they can do way more than write code. Pi for Excel puts some of that power inside your spreadsheets, where you can actually work with it interactively. No separate Pi account: connect the model provider you want to use.
     </p>
     <a href="#install" class="hero-cta">
       Install it
@@ -133,95 +133,59 @@
 
   <section id="install" class="reveal">
     <div class="section-label">Installation</div>
-    <div class="section-title">Three steps, no dev tools</div>
-    <p class="section-desc">
-      Download one file, drop it in a folder, open Excel. If you have an agent like Claude Code or <a href="https://pi.dev" target="_blank" rel="noopener">Pi</a> handy, you can just ask it to do all of this for you.
-    </p>
-
-    <div class="os-toggle">
-      <button type="button" class="active" data-os="mac">macOS</button>
-      <button type="button" data-os="win">Windows</button>
+    <div class="section-title">Add Pi to Excel</div>
+    <p class="section-desc">Download one file. Excel uses it to open Pi's sidebar. No coding or developer tools are needed for the hosted add-in.</p>
+    <div class="card">
+      <a href="/manifest.prod.xml" download class="dl-btn">Download the Excel add-in file</a>
     </div>
 
-    <div id="panel-mac" class="os-panel active">
-      <div class="card">
-        <h3><span class="step-num">1</span> Download the manifest</h3>
-        <p>This small file tells Excel where to find Pi. It's the only thing you need to download.</p>
-        <a href="/manifest.prod.xml" download class="dl-btn">
-          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-          manifest.prod.xml
-        </a>
-      </div>
+    <details class="card setup-details" open>
+      <summary>Excel on the web (start here)</summary>
+      <ol>
+        <li>Open a blank workbook in <a href="https://www.office.com/launch/excel">Excel on the web</a>.</li>
+        <li>Choose <strong>Home → Add-ins → More Settings</strong>, then <strong>Upload My Add-in</strong> and select <code>manifest.prod.xml</code>.</li>
+        <li>Choose <strong>Open Pi</strong> on the ribbon or in the Add-ins menu.</li>
+      </ol>
+      <p>If upload is missing, your account may not allow custom add-ins. Ask your Microsoft 365 admin. The upload is saved in this browser, not in the workbook.</p>
+    </details>
 
-      <div class="card">
-        <h3><span class="step-num">2</span> Copy it to Excel's add-in folder</h3>
-        <p>Open <strong>Terminal</strong> and paste this. It creates the folder if needed and copies the file.</p>
-        <div class="terminal">
-          <div class="terminal-bar">
-            <div class="terminal-dots"><span></span><span></span><span></span></div>
-            <button type="button" class="terminal-copy">Copy</button>
-          </div>
-          <pre><span class="prompt">$ </span>mkdir -p ~/Library/Containers/com.microsoft.Excel/Data/Documents/wef && \
-  cp ~/Downloads/manifest.prod.xml ~/Library/Containers/com.microsoft.Excel/Data/Documents/wef/</pre>
-        </div>
-        <div class="callout">
-          <strong>Saved it somewhere other than Downloads?</strong> Change <code>~/Downloads/</code> to wherever you put it.
-        </div>
-      </div>
+    <details class="card setup-details">
+      <summary>Mac desktop</summary>
+      <ol>
+        <li>In Finder press <kbd>⌘⇧G</kbd> and open <code>~/Library/Containers/com.microsoft.Excel/Data/Documents/</code>.</li>
+        <li>Copy the downloaded file into <code>wef</code>. If the folder is missing, create it in Finder.</li>
+        <li>Quit and reopen Excel, then choose <strong>Insert → My Add-ins → Pi for Excel</strong>.</li>
+      </ol>
+    </details>
 
-      <div class="card">
-        <h3><span class="step-num">3</span> Open Pi in Excel</h3>
-        <ol>
-          <li>Quit Excel completely (<kbd>⌘Q</kbd>) and reopen it</li>
-          <li>Go to <strong>Insert → My Add-ins</strong></li>
-          <li>Click <strong>Pi for Excel</strong> to open the sidebar</li>
-        </ol>
-      </div>
-    </div>
-
-    <div id="panel-win" class="os-panel">
-      <div class="callout callout--windows-note">
-        <strong>Heads up —</strong> Pi was built and tested on macOS. It <em>should</em> work on Windows (the underlying tech is cross-platform) but hasn't been extensively tested. Worth a try! If you hit issues, <a href="https://github.com/tmustier/pi-for-excel/issues" target="_blank" rel="noopener">open a GitHub issue</a>.
-      </div>
-
-      <div class="card">
-        <h3><span class="step-num">1</span> Download the manifest</h3>
-        <p>Same file — a small config that tells Excel where to find Pi.</p>
-        <a href="/manifest.prod.xml" download class="dl-btn">
-          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-          manifest.prod.xml
-        </a>
-      </div>
-
-      <div class="card">
-        <h3><span class="step-num">2</span> Upload it in Excel</h3>
-        <ol>
-          <li>Open Excel</li>
-          <li>Go to <strong>Insert → My Add-ins → Upload My Add-in…</strong></li>
-          <li>Select the <code>manifest.prod.xml</code> file you downloaded</li>
-        </ol>
-        <div class="callout">
-          <strong>Important:</strong> use <strong>Upload My Add-in…</strong> for this file — not <strong>Manage → XML Expansion Packs</strong>. That older Excel path can show misleading certificate errors for Office add-in manifests.
-        </div>
-      </div>
-
-      <div class="card">
-        <h3><span class="step-num">3</span> Open the sidebar</h3>
-        <p>Click <strong>Open Pi</strong> in the ribbon.</p>
-      </div>
-    </div>
+    <details class="card setup-details">
+      <summary>Windows desktop</summary>
+      <p>Excel on the web is simpler. For desktop, use a dedicated folder you control as a trusted add-in catalog.</p>
+      <ol>
+        <li>Put the downloaded file in the folder and copy its network path.</li>
+        <li>Add the path under Excel's <strong>Trusted Add-in Catalogs</strong> in <strong>File → Options → Trust Center → Trust Center Settings</strong>. Select <strong>Show in Menu</strong> and restart Excel.</li>
+        <li>Open <strong>Home → Add-ins → Advanced → Shared Folder</strong> and select Pi.</li>
+      </ol>
+      <p><a href="https://learn.microsoft.com/en-us/office/dev/add-ins/testing/create-a-network-shared-folder-catalog-for-task-pane-and-content-add-ins">Microsoft's Windows instructions</a> explain how to share the folder. If policy blocks these steps, ask IT rather than changing security settings.</p>
+    </details>
   </section>
 
 
   <section id="connect" class="reveal">
     <div class="section-label">Connect a provider</div>
-    <div class="section-title">Use the models you already pay&nbsp;for</div>
+    <div class="section-title">Connect a model</div>
     <p class="section-desc">
-      Works with your existing subscriptions, or with a plain API key.
+      Start with an API key, a supported sign-in, or a local model.
     </p>
 
     <div class="connect-option">
-      <h3>Login with your subscription <span class="badge">Recommended</span></h3>
+      <h3>Choose a provider in Pi</h3>
+      <p>On the welcome screen, choose <strong>OpenRouter</strong> or another provider, paste your API key there, and save. Then choose its model. Try <em>What sheets do I have?</em> in a blank workbook. Don't paste keys into chat.</p>
+      <p>In Pi Settings, use the <strong>Ollama Cloud</strong> preset with an API key, or the local Ollama preset for models running on this computer. Local Ollama does not need a real API key.</p>
+    </div>
+
+    <details class="connect-option setup-details">
+      <summary>Account sign-in and optional proxy</summary>
       <p>
         If you already pay for Claude, Copilot, or another provider, you can log in directly — no API key needed. Some OAuth flows need a small local helper because Office webviews can block those endpoints via CORS.
       </p>
@@ -257,14 +221,7 @@
       <div class="callout">
         <strong>What does this do?</strong> It runs a tiny local CORS proxy on your machine so Excel can complete OAuth safely. No git clone or mkcert setup is required for hosted use. Your data still flows between your computer and your provider. <a href="https://github.com/tmustier/pi-for-excel" target="_blank" rel="noopener">The code is open source.</a>
       </div>
-    </div>
-
-    <div class="connect-option">
-      <h3>Paste an API key <span class="badge badge-simple">Simpler</span></h3>
-      <p>
-        If you have an API key, just paste it. No proxy needed. In the sidebar, type <span class="path">/login</span>, expand a provider, paste your key, hit Save.
-      </p>
-    </div>
+    </details>
   </section>
 
 

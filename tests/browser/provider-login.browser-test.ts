@@ -33,7 +33,7 @@ async function withProviders(run: (page: Page) => Promise<void>, active = false)
       const storagePath = "/src/storage/init-app-storage.ts";
       const rowPath = "/src/ui/provider-login.ts";
       const { initAppStorage } = await import(/* @vite-ignore */ storagePath) as typeof import("../../src/storage/init-app-storage.ts");
-      const { buildProviderRow } = await import(/* @vite-ignore */ rowPath) as typeof import("../../src/ui/provider-login.ts");
+      const { buildProviderRow, VISIBLE_PROVIDERS } = await import(/* @vite-ignore */ rowPath) as typeof import("../../src/ui/provider-login.ts");
       const { storage } = initAppStorage("provider-login-browser");
       await storage.settings.set("proxy.enabled", true);
       await storage.settings.set("proxy.url", "https://localhost:3003");
@@ -44,8 +44,11 @@ async function withProviders(run: (page: Page) => Promise<void>, active = false)
       dispose.addEventListener("click", () => { lifetime.abort(); document.querySelectorAll(".pi-login-row").forEach((row) => row.remove()); });
       document.body.append(dispose);
       const expandedRef = { current: null };
-      for (const id of ["anthropic", "openai"]) {
-        const row = buildProviderRow({ id, brand: id, ...(id === "anthropic" ? { oauth: id } : {}) }, {
+      const openRouter = VISIBLE_PROVIDERS.find(({ id }) => id === "openrouter");
+      const providers = [{ id: "anthropic", brand: "anthropic", oauth: "anthropic" }, { id: "openai", brand: "openai" }, ...(openRouter ? [openRouter] : [])];
+      for (const provider of providers) {
+        const { id } = provider;
+        const row = buildProviderRow(provider, {
           signal: lifetime.signal, expandedRef, isActive: active && id === "anthropic",
           onConnected: () => { document.body.dataset.connected = id; },
           onDisconnected: () => { document.body.dataset.disconnected = id; },
@@ -227,3 +230,27 @@ for (const retryTwice of [false, true]) {
     });
   });
 }
+
+void test("OpenRouter key setup validates the key without a model request", async () => {
+  await withProviders(async (page) => {
+    const row = page.locator('[data-provider="openrouter"]');
+    await row.locator(".pi-login-trigger").click();
+    assert.equal(await row.getByRole("link", { name: "Create an OpenRouter API key" }).getAttribute("href"), "https://openrouter.ai/settings/keys");
+    const requests: string[] = [];
+    await page.route("https://openrouter.ai/**", async (route) => {
+      const request = route.request();
+      assert.equal(request.method(), "GET");
+      assert.equal(request.url(), "https://openrouter.ai/api/v1/key");
+      assert.equal(await request.headerValue("authorization"), "Bearer fixture-openrouter-key");
+      requests.push(request.url());
+      await route.fulfill({
+        headers: { "Access-Control-Allow-Origin": new URL(page.url()).origin },
+        json: { data: {} },
+      });
+    });
+    await row.locator(".pi-login-key").fill("fixture-openrouter-key");
+    await row.locator(".pi-login-save").click();
+    await page.waitForFunction(() => document.body.dataset.connected === "openrouter");
+    assert.equal(requests.length, 1);
+  });
+});

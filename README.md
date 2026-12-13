@@ -63,11 +63,11 @@ Pi for Excel is an AI agent that lives inside Excel. It reads your workbook, mak
 
 ## Install
 
-1. Download [`manifest.prod.xml`](https://pi-for-excel.vercel.app/manifest.prod.xml)
-2. Add it to Excel — see [**install guide**](docs/install.md) for step-by-step instructions (macOS + Windows)
-3. Click **Open Pi** in the ribbon
-4. Connect a provider (API key or OAuth), or configure a custom OpenAI-compatible gateway in `/settings`
-5. Start chatting — try `What sheets do I have?` or `Summarize my current selection`
+[Start with the install guide](docs/install.md). **Excel on the web** is the simplest route if your Microsoft 365 account allows custom add-ins. Download the add-in file, upload it in Excel, and open Pi. You don't need Node.js for the hosted add-in.
+
+In Pi, connect a provider and choose its model. Paste API keys into the provider settings, not into chat. Start with a blank workbook and ask: “What sheets do I have?”
+
+The hosted download loads the **upstream release**, not code from this fork's development branch. To try branch-only changes, use the developer setup below with a manifest pointing to that build.
 
 ## Developer Quick Start
 
@@ -253,7 +253,7 @@ public/assets/         # Add-in icons (16/32/80/128px)
 
 The production build is a static site deployed to [Vercel](https://vercel.com). See [docs/deploy-vercel.md](docs/deploy-vercel.md) for maintainer setup.
 
-Users install by downloading `manifest.prod.xml` and uploading it in Excel — the manifest points to the hosted Vercel URL. Updates are automatic (close and reopen the taskpane).
+A hosted manifest points to a specific deployment. Installing it does not install the Git branch you downloaded it from. Reopen the taskpane to pick up updates to the same hosted deployment.
 
 ## Documentation
 

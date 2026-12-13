@@ -31,6 +31,7 @@ function formulaCellAddresses(address: string, limit: number): string[] {
 
 const schema = Type.Object({
   range: Type.Optional(Type.String({ description: "Unqualified A1 range on the named sheet, for formula_patterns or data_quality analysis. Required for data_quality." })),
+  scan_scope: Type.Optional(Type.String({ description: "Unqualified original inspection range returned by the previous page. Supply it with each continuation range; formula analysis can read nearby cells inside it as evidence." })),
   analysis: Type.Optional(StringEnum(["formula_patterns", "data_quality"], { description: "Read-only bounded analysis: copied formula runs and possible interruptions, or data-quality candidates in an explicit range." })),
   sheet: Type.Optional(
     Type.String({
@@ -65,10 +66,10 @@ export function createGetWorkbookOverviewTool(): AgentTool<typeof schema> {
         if (params.analysis) {
           if (!params.sheet) throw new Error("Analysis requires a worksheet name.");
           if (params.analysis === "data_quality" && !params.range) throw new Error("Data-quality analysis requires an explicit range.");
-          const text = await buildInspectionOverview(params.sheet, params.range, params.analysis, signal);
+          const text = await buildInspectionOverview(params.sheet, params.range, params.analysis, signal, params.scan_scope);
           return { content: [{ type: "text", text }], details: undefined };
         }
-        if (params.range) throw new Error("Range requires formula_patterns or data_quality analysis.");
+        if (params.range || params.scan_scope) throw new Error("Range requires formula_patterns or data_quality analysis.");
         const text = params.sheet
           ? await buildSheetDetail(params.sheet)
           : (await Promise.all([buildOverview(), buildWorkbookStateNotes()])).join("");
@@ -79,7 +80,7 @@ export function createGetWorkbookOverviewTool(): AgentTool<typeof schema> {
       } catch (e) {
         return {
           content: [{ type: "text", text: `Error getting workbook overview: ${getErrorMessage(e)}` }],
-          ...(params.analysis || params.range ? { isError: true } : {}),
+          ...(params.analysis || params.range || params.scan_scope ? { isError: true } : {}),
           details: undefined,
         };
       }

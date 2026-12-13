@@ -1,9 +1,13 @@
 import type { Models } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { getAppStorage } from "../../storage/local/app-storage.js";
 
 import {
   DEFAULT_OPENAI_GATEWAY_CONTEXT_WINDOW,
   DEFAULT_OPENAI_GATEWAY_MAX_TOKENS,
+  OLLAMA_CLOUD_URL,
+  OLLAMA_LOCAL_URL,
   deleteOpenAiGatewayConfig,
   listOpenAiGatewayConfigs,
   saveOpenAiGatewayConfig,
@@ -19,6 +23,8 @@ import {
 import { createOverlaySectionTitle } from "../../ui/overlay-dialog.js";
 import { showToast } from "../../ui/toast.js";
 import { t } from "../../language/index.js";
+
+const localModelListSchema = Type.Object({ data: Type.Array(Type.Object({ id: Type.String({ minLength: 1, maxLength: 256 }) }), { maxItems: 500 }) });
 
 interface BuildCustomGatewaySectionOptions {
   models?: Pick<Models, "getModels">;
@@ -130,6 +136,21 @@ export async function buildCustomGatewaySection(
   const content = document.createElement("div");
   content.className = "pi-settings-section__content";
 
+  const presets = document.createElement("div");
+  presets.className = "pi-overlay-actions";
+  const localPreset = createButton(t("custom-gateway.ollama.local"), { compact: true });
+  const cloudPreset = createButton(t("custom-gateway.ollama.cloud"), { compact: true });
+  presets.append(localPreset, cloudPreset);
+
+  const providerHint = createHint("");
+  providerHint.hidden = true;
+  const cloudKeyLink = document.createElement("a");
+  cloudKeyLink.href = "https://ollama.com/settings/keys";
+  cloudKeyLink.target = "_blank";
+  cloudKeyLink.rel = "noopener noreferrer";
+  cloudKeyLink.textContent = t("custom-gateway.ollama.getKey");
+  cloudKeyLink.hidden = true;
+
   const formCard = document.createElement("div");
   formCard.className = "pi-overlay-surface pi-settings-gateway-form";
 
@@ -145,6 +166,12 @@ export async function buildCustomGatewaySection(
   const modelInput = createConfigInput({
     placeholder: t("custom-gateway.modelPlaceholder"),
   });
+
+  const discoverModels = createButton(t("custom-gateway.ollama.findModels"), { compact: true });
+  discoverModels.hidden = true;
+  const modelsList = document.createElement("datalist");
+  modelsList.id = "pi-gateway-local-models";
+  modelInput.setAttribute("list", modelsList.id);
 
   const contextWindowInput = createConfigInput({
     placeholder: String(DEFAULT_OPENAI_GATEWAY_CONTEXT_WINDOW),
@@ -172,6 +199,14 @@ export async function buildCustomGatewaySection(
     sublabel: t("custom-gateway.connectDirectlyHint"),
   });
 
+  connectDirectlyToggle.input.setAttribute("aria-label", t("custom-gateway.connectDirectlyLabel"));
+  nameInput.setAttribute("aria-label", t("custom-gateway.configLabelName"));
+  endpointInput.setAttribute("aria-label", t("custom-gateway.configLabelEndpoint"));
+  modelInput.setAttribute("aria-label", t("custom-gateway.configLabelModel"));
+  contextWindowInput.setAttribute("aria-label", t("custom-gateway.configLabelContextWindow"));
+  maxTokensInput.setAttribute("aria-label", t("custom-gateway.configLabelMaxTokens"));
+  apiKeyInput.setAttribute("aria-label", t("custom-gateway.configLabelApiKey"));
+
   const errorText = document.createElement("p");
   errorText.className = "pi-overlay-hint pi-overlay-text-warning";
   errorText.hidden = true;
@@ -195,6 +230,10 @@ export async function buildCustomGatewaySection(
     createConfigRow(t("custom-gateway.configLabelName"), nameInput),
     createConfigRow(t("custom-gateway.configLabelEndpoint"), endpointInput),
     createConfigRow(t("custom-gateway.configLabelModel"), modelInput),
+    discoverModels,
+    modelsList,
+    providerHint,
+    cloudKeyLink,
     createConfigRow(t("custom-gateway.configLabelContextWindow"), contextWindowInput),
     createHint(
       t("custom-gateway.contextWindowHint"),
@@ -245,6 +284,26 @@ export async function buildCustomGatewaySection(
     connectDirectlyToggle.input.checked,
   ]);
   let savedFormValues = "";
+  let discovery: AbortController | null = null;
+  const updateProviderHints = (): void => {
+    discovery?.abort();
+    discovery = null;
+    discoverModels.disabled = false;
+    modelsList.replaceChildren();
+    const local = endpointInput.value.trim() === OLLAMA_LOCAL_URL;
+    const cloud = endpointInput.value.trim() === OLLAMA_CLOUD_URL;
+    discoverModels.hidden = !local;
+    cloudKeyLink.hidden = !cloud;
+    providerHint.hidden = !local && !cloud;
+    providerHint.textContent = local
+      ? t("custom-gateway.ollama.localHint") : cloud ? t("custom-gateway.ollama.cloudHint") : "";
+  };
+  endpointInput.addEventListener("input", () => {
+    if (!cloudKeyLink.hidden && endpointInput.value.trim() !== OLLAMA_CLOUD_URL) {
+      apiKeyInput.value = "";
+    }
+    updateProviderHints();
+  });
 
   const resetForm = (): void => {
     editingGatewayId = null;
@@ -258,6 +317,7 @@ export async function buildCustomGatewaySection(
     cancelButton.hidden = true;
     saveButton.textContent = t("custom-gateway.saveGateway");
     setError(null);
+    updateProviderHints();
     savedFormValues = readFormValues();
   };
 
@@ -274,9 +334,56 @@ export async function buildCustomGatewaySection(
     cancelButton.hidden = false;
     saveButton.textContent = t("custom-gateway-settings.update-gateway");
     setError(null);
+    updateProviderHints();
     savedFormValues = readFormValues();
     nameInput.focus();
   };
+
+  const startPreset = (name: string, endpoint: string): void => {
+    if (mutation !== "idle") return;
+    resetForm();
+    nameInput.value = name;
+    endpointInput.value = endpoint;
+    connectDirectlyToggle.input.checked = true;
+    updateProviderHints();
+    modelInput.focus();
+  };
+  localPreset.addEventListener("click", () => startPreset(t("custom-gateway.ollama.localName"), OLLAMA_LOCAL_URL));
+  cloudPreset.addEventListener("click", () => startPreset("Ollama Cloud", OLLAMA_CLOUD_URL));
+
+  discoverModels.addEventListener("click", () => {
+    if (mutation !== "idle" || discovery || endpointInput.value.trim() !== OLLAMA_LOCAL_URL) return;
+    const request = new AbortController();
+    discovery = request;
+    discoverModels.disabled = true;
+    setError(null);
+    void (async () => {
+      try {
+        const response = await fetch(`${OLLAMA_LOCAL_URL}/models`, {
+          credentials: "omit",
+          redirect: "error",
+          cache: "no-store",
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(3000)]),
+        });
+        if (!response.ok) throw new Error("Local model list unavailable");
+        const body: unknown = await response.json();
+        if (!Value.Check(localModelListSchema, body)) throw new Error("Invalid local model list");
+        if (discovery !== request || !section.isConnected) return;
+        const ids = [...new Set(body.data.map(({ id }) => id))];
+        modelsList.replaceChildren(...ids.map((id) => new Option(id, id)));
+        if (ids.length === 0) setError(t("custom-gateway.ollama.noModels"));
+        else if (ids.length === 1 && !modelInput.value) modelInput.value = ids[0] ?? "";
+        else modelInput.focus();
+      } catch {
+        if (discovery === request && section.isConnected) setError(t("custom-gateway.ollama.cannotFind"));
+      } finally {
+        if (discovery === request) {
+          discovery = null;
+          discoverModels.disabled = mutation !== "idle";
+        }
+      }
+    })();
+  });
 
   const reloadGateways = async (): Promise<void> => {
     gateways = await listOpenAiGatewayConfigs(getAppStorage().customProviders);
@@ -387,7 +494,7 @@ export async function buildCustomGatewaySection(
   renderList();
   savedFormValues = readFormValues();
 
-  content.append(formCard, listTitle, listHost);
+  content.append(presets, formCard, listTitle, listHost);
   if (options.includeHeading !== false) {
     section.append(title, hint);
   }

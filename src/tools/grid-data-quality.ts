@@ -5,7 +5,7 @@ const MAX_TOTAL_DUPLICATE_KEY_CHARS = 1_000_000;
 
 type Issue = "blank" | "surrounding whitespace" | "numeric-looking text" | "duplicate literal row";
 
-export function inspectGridDataQuality(cells: readonly (readonly Cell[])[], mask: Uint8Array, address: (row: number, column: number) => string): string[] {
+export function inspectGridDataQuality(cells: readonly (readonly Cell[])[], mask: Uint8Array, address: (row: number, column: number) => string, fullWidth = true): string[] {
   const width = cells[0]?.length ?? 0;
   if (mask.length !== cells.length * width || cells.some(row => row.length !== width)) throw new Error("Incomplete data-quality grid.");
   const counts = new Map<Issue, number>();
@@ -36,7 +36,7 @@ export function inspectGridDataQuality(cells: readonly (readonly Cell[])[], mask
         if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/u.test(trimmed)) add("numeric-looking text", r, c);
       }
     }
-    if (hasFormula || !hasLiteral) continue;
+    if (!fullWidth || hasFormula || !hasLiteral) continue;
     if (keyChars > MAX_DUPLICATE_KEY_CHARS) { duplicateRowsSkipped++; continue; }
     const key = JSON.stringify(row.map(value => value === null ? "" : value));
     const first = seen.get(key);
@@ -47,12 +47,15 @@ export function inspectGridDataQuality(cells: readonly (readonly Cell[])[], mask
   const mixed = types.flatMap((set, c) => set.size > 1 ? [address(0, c)] : []);
   return [
     "Data-quality candidates (read-only; not verified errors; no corrections applied):",
-    ...(["blank", "surrounding whitespace", "numeric-looking text", "duplicate literal row"] as const).flatMap(kind => [
+    ...(["blank", "surrounding whitespace", "numeric-looking text", "duplicate literal row"] as const)
+      .filter(kind => fullWidth || kind !== "duplicate literal row").flatMap(kind => [
       `- ${kind}: ${counts.get(kind) ?? 0}${(counts.get(kind) ?? 0) > MAX_SAMPLE ? ` (first ${MAX_SAMPLE} shown)` : ""}`,
       ...(samples.get(kind) ?? []).map(location => `  - ${location}`),
     ]),
     `Mixed literal types: ${mixed.length} column(s)${mixed.length ? `; first cell in column: ${mixed.slice(0, MAX_SAMPLE).join(", ")}` : ""}.`,
-    `Duplicate comparison: exact literal rows within the scanned rectangle only; formula rows and entirely blank rows excluded; ${duplicateRowsSkipped} literal row(s) skipped due to duplicate-key size limits.`,
+    fullWidth
+      ? `Duplicate comparison: exact literal rows within this page only; not compared across row pages. Formula rows and entirely blank rows excluded; ${duplicateRowsSkipped} literal row(s) skipped due to duplicate-key size limits.`
+      : "Duplicate comparison: Skipped because this page does not cover all columns in the original scope.",
     "Numeric-looking text may be an identifier. Types here are stored values, not display formats or inferred dates. Mixed types, blanks and duplicates may be intentional.",
   ];
 }

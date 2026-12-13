@@ -6,6 +6,8 @@ import { t } from "../language/index.js";
 const OPENAI_GATEWAY_ID_PREFIX = "pi-openai-gateway:";
 export const OPENAI_GATEWAY_PROVIDER_PREFIX = "Gateway · ";
 const OPENAI_GATEWAY_TYPE = "openai-completions";
+export const OLLAMA_LOCAL_URL = "http://127.0.0.1:11434/v1";
+export const OLLAMA_CLOUD_URL = "https://ollama.com/v1";
 
 export const DEFAULT_OPENAI_GATEWAY_CONTEXT_WINDOW = 16_384;
 export const DEFAULT_OPENAI_GATEWAY_MAX_TOKENS = 4_096;
@@ -300,6 +302,10 @@ export async function saveOpenAiGatewayConfig(
   models?: Pick<Models, "getModels">,
 ): Promise<OpenAiGatewayConfig> {
   const endpointUrl = normalizeGatewayEndpointUrl(input.endpointUrl);
+  const apiKey = normalizeOptionalString(input.apiKey);
+  if (endpointUrl === OLLAMA_CLOUD_URL && apiKey.length === 0) {
+    throw new Error(t("custom-gateway.ollama.cloudKeyRequired"));
+  }
   const modelId = normalizeGatewayModelId(input.modelId);
   const registryModel = models?.getModels().find((model) => (
     !model.provider.startsWith(OPENAI_GATEWAY_PROVIDER_PREFIX)
@@ -341,8 +347,6 @@ export async function saveOpenAiGatewayConfig(
   const providerName = resolveUniqueProviderName(uniqueProviderNameArgs);
 
   const id = input.id ?? `${OPENAI_GATEWAY_ID_PREFIX}${crypto.randomUUID()}`;
-  const apiKey = normalizeOptionalString(input.apiKey);
-
   const gatewayModel = createGatewayModel({
     endpointUrl,
     modelId,

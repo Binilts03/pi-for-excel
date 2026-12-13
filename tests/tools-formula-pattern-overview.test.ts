@@ -8,6 +8,8 @@ type Grid = (string | number | boolean)[][];
 interface InspectionFixture {
   analysis?: "formula_patterns" | "data_quality";
   requested?: { rowIndex: number; columnIndex: number; rowCount: number; columnCount: number };
+  scope?: string;
+  ranges?: Record<string, { rowIndex: number; columnIndex: number; rowCount: number; columnCount: number }>;
   payloadCells?: number;
 }
 
@@ -34,14 +36,14 @@ async function inspect(grid: Grid, formulaCoords: [number, number][], columns = 
   const context = {
     workbook: {worksheets: {getItemOrNullObject: () => ({
       name: "Model", isNullObject: false, load, getRangeByIndexes: readRange,
-      getRange: () => ({ load, ...(options.requested ?? {rowIndex:3,columnIndex:2,rowCount:2,columnCount:1}) }),
+      getRange: (address: string) => ({ load, ...(options.ranges?.[address] ?? options.requested ?? {rowIndex:3,columnIndex:2,rowCount:2,columnCount:1}) }),
       getUsedRangeOrNullObject: () => ({load, rowIndex: 1, columnIndex: 2, rowCount: rows, columnCount: columns, isNullObject: rows === 0}),
     })}}, sync: () => Promise.resolve(),
   };
   const previous: unknown = Reflect.get(globalThis, "Excel");
   Reflect.set(globalThis, "Excel", {run: <T>(fn: (input: typeof context) => Promise<T>) => fn(context)});
   try {
-    return await createGetWorkbookOverviewTool().execute("read-patterns", {sheet: "Model", analysis: options.analysis ?? "formula_patterns", ...(range ? {range} : {})});
+    return await createGetWorkbookOverviewTool().execute("read-patterns", {sheet: "Model", analysis: options.analysis ?? "formula_patterns", ...(range ? {range} : {}), ...(options.scope ? { scan_scope: options.scope } : {})});
   } finally {
     if (previous === undefined) Reflect.deleteProperty(globalThis, "Excel");
     else Reflect.set(globalThis, "Excel", previous);
@@ -69,7 +71,7 @@ void test("horizontal breaks distinguish blanks from divergent formulas and igno
 void test("a bounded scan states the exact covered range and never claims complete coverage", async () => {
   const result = await inspect([["=A"]], [[0, 0]], 120, 500);
   const text = JSON.stringify(result.content);
-  assert.match(text, /Model!C2:CD251/);
+  assert.match(text, /Model!C2:BZ247/);
   assert.match(text, /partial/i);
 });
 
@@ -109,8 +111,8 @@ void test("formula patterns identify short multi-cell interruptions with repeate
 void test("partial formula scan supplies disjoint continuation rectangles", async () => {
   const result = await inspect([["=A"]], [[0,0]], 120, 500);
   const text = JSON.stringify(result.content);
-  assert.match(text, /C252:CD501/);
-  assert.match(text, /CE2:DR501/);
+  assert.match(text, /C248:BZ501/);
+  assert.match(text, /CA2:DR501/);
 });
 
 void test("data quality refuses missing explicit range and unsupported WPS host", async () => {
@@ -140,9 +142,9 @@ void test("a native payload limit shrinks the scan and offers the exact remainin
   const result = await inspect([], [], 120, 500, true, undefined, { payloadCells: 2600 });
   assert.notEqual(result.isError, true);
   const text = JSON.stringify(result.content);
-  assert.match(text, /Model!C2:CD32/);
-  assert.match(text, /C33:CD501/);
-  assert.match(text, /CE2:DR501/);
+  assert.match(text, /Model!C2:BZ28/);
+  assert.match(text, /C29:BZ501/);
+  assert.match(text, /CA2:DR501/);
   assert.match(text, /payload limit/i);
 });
 
@@ -176,4 +178,66 @@ void test("stress: maximum-size formula scans keep true interruption counts with
     assert.ok(text.length < 4000);
     assert.ok(!text.includes(f));
   }
+});
+
+
+void test("boxed continuation uses neighboring formulas without reporting another page's cells", async () => {
+  const f = "=RC[-1]*2";
+  const grid = [[f], [f], [""], [42], [f], [f]];
+  const formulas: [number, number][] = [[0, 0], [1, 0], [4, 0], [5, 0]];
+  const options = {
+    scope: "C2:C7",
+    ranges: {
+      "C2:C7": { rowIndex: 1, columnIndex: 2, rowCount: 6, columnCount: 1 },
+      "C2:C4": { rowIndex: 1, columnIndex: 2, rowCount: 3, columnCount: 1 },
+      "C5:C7": { rowIndex: 4, columnIndex: 2, rowCount: 3, columnCount: 1 },
+      "C7:C8": { rowIndex: 6, columnIndex: 2, rowCount: 2, columnCount: 1 },
+    },
+  };
+  const first = JSON.stringify((await inspect(grid, formulas, 1, 6, true, "C2:C4", options)).content);
+  const last = JSON.stringify((await inspect(grid, formulas, 1, 6, true, "C5:C7", options)).content);
+  assert.match(first, /Model!C4: blank/u);
+  assert.doesNotMatch(first, /Model!C5: hardcoded value/u);
+  assert.match(last, /Model!C5: hardcoded value/u);
+  assert.doesNotMatch(last, /Model!C4: blank/u);
+  const outside = await inspect(grid, formulas, 1, 6, true, "C7:C8", options);
+  assert.equal(outside.isError, true);
+  assert.match(JSON.stringify(outside.content), /inside scan_scope/u);
+});
+
+void test("column fragments do not claim full-row duplicates on first or continuation pages", async () => {
+  const rows = [Array.from({ length: 81 }, () => "same"), Array.from({ length: 81 }, () => "same")];
+  const ranges = {
+    "C2:CE3": { rowIndex: 1, columnIndex: 2, rowCount: 2, columnCount: 81 },
+    "CE2:CE3": { rowIndex: 1, columnIndex: 82, rowCount: 2, columnCount: 1 },
+  };
+  const first = JSON.stringify((await inspect(rows, [], 81, 2, true, "C2:CE3", { analysis: "data_quality", ranges })).content);
+  const continuation = JSON.stringify((await inspect(rows, [], 81, 2, true, "CE2:CE3", { analysis: "data_quality", scope: "C2:CE3", ranges })).content);
+  for (const result of [first, continuation]) {
+    assert.doesNotMatch(result, /duplicate literal row: 1/u);
+    assert.match(result, /Skipped because this page does not cover all columns in the original scope/u);
+  }
+  assert.match(first, /scan_scope=.*C2:CE3/u);
+});
+
+
+void test("horizontal three-cell boundary gaps are reported once per cell", async () => {
+  const f = "=R[-1]C";
+  const grid = [[f, f, "", 42, "", f, f]];
+  const formulas: [number, number][] = [[0, 0], [0, 1], [0, 5], [0, 6]];
+  const options = {
+    scope: "C2:I2",
+    ranges: {
+      "C2:I2": { rowIndex: 1, columnIndex: 2, rowCount: 1, columnCount: 7 },
+      "C2:F2": { rowIndex: 1, columnIndex: 2, rowCount: 1, columnCount: 4 },
+      "G2:I2": { rowIndex: 1, columnIndex: 6, rowCount: 1, columnCount: 3 },
+    },
+  };
+  const first = JSON.stringify((await inspect(grid, formulas, 7, 1, true, "C2:F2", options)).content);
+  const last = JSON.stringify((await inspect(grid, formulas, 7, 1, true, "G2:I2", options)).content);
+  assert.match(first, /Model!E2: blank/u);
+  assert.match(first, /Model!F2: hardcoded value/u);
+  assert.doesNotMatch(first, /Model!G2: blank/u);
+  assert.match(last, /Model!G2: blank/u);
+  assert.doesNotMatch(last, /Model![EF]2: (blank|hardcoded value)/u);
 });

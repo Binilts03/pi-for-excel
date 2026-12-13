@@ -2,105 +2,52 @@
 
 > 中文用户:简要中文安装与模型配置指南见 [README.zh-CN.md](../README.zh-CN.md)。
 
-No coding or dev tools required — just download one file and add it to Excel.
+Start with the hosted add-in if you want to try Pi without installing Node.js or running commands.
 
----
+## Install in Excel on the web
 
-## 1) Download the manifest file
+1. **[Download the Excel add-in file](https://pi-for-excel.vercel.app/manifest.prod.xml)** and save it as `manifest.prod.xml`.
+2. Open a blank workbook in [Excel on the web](https://www.office.com/launch/excel). Choose **Home → Add-ins → More Settings → Upload My Add-in** and select the file. Some versions put **Upload My Add-in** under **My Add-ins → Manage My Add-ins**.
+3. Choose **Open Pi** in the ribbon or Add-ins menu.
 
-Download this file and save it somewhere you can find it (e.g. your Desktop):
+If **Upload My Add-in** is missing, your organization may block custom add-ins. Ask your Microsoft 365 admin rather than disabling security settings. [Microsoft's web install guide](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-office-add-ins-for-testing#manually-sideload-an-add-in-to-office-on-the-web) shows where to find the upload. The add-in is registered in this browser, not added to the workbook.
 
-👉 **[manifest.prod.xml](https://pi-for-excel.vercel.app/manifest.prod.xml)**
+**Testing changes from this fork?** The hosted manifest opens upstream's hosted release. Use a manifest pointing to the fork's exact test build instead; the [developer setup](../README.md#developer-quick-start) is separate.
 
-<details>
-<summary>Alternate download links (if the above is unavailable)</summary>
+## Or install on desktop
 
-- Latest release: https://github.com/tmustier/pi-for-excel/releases/latest
-- Direct repo copy: https://github.com/tmustier/pi-for-excel/blob/main/manifest.prod.xml
+### Mac
 
-</details>
-
----
-
-## 2) Add it to Excel
-
-### macOS
-
-1. Open Finder and press **Cmd + Shift + G** (Go to Folder)
-2. Paste this path and press Enter:
-   ```
-   ~/Library/Containers/com.microsoft.Excel/Data/Documents/wef
-   ```
-3. Copy `manifest.prod.xml` into that folder
-4. Quit Excel completely (Cmd + Q) and reopen it
-5. Go to **Insert → My Add-ins** — you should see **Pi for Excel** listed. Click it to register the add-in.
-6. Now look for the **Add-ins** button on the far right of the **Home** ribbon tab (it looks like four orange squares). Click it, then click **Pi for Excel** to open the sidebar.
-
-   <img src="../public/assets/add-ins-button.png" width="200" alt="Add-ins button in the Home ribbon tab" />
-   <img src="../public/assets/add-ins-dropdown.png" width="200" alt="Pi for Excel in the Add-ins dropdown" />
-
-> **Folder doesn't exist?** Create it first — open Terminal and run:
-> ```bash
-> mkdir -p ~/Library/Containers/com.microsoft.Excel/Data/Documents/wef
-> ```
-> Then repeat from step 3.
-
-For more detail, see [Microsoft's guide for Mac](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac).
+1. Download the file above. In Finder, press **Cmd + Shift + G** and open `~/Library/Containers/com.microsoft.Excel/Data/Documents/`.
+2. Copy the file into the **wef** folder. If the folder is missing, create it in Finder.
+3. Quit Excel completely (**Cmd + Q**), reopen it, and choose **Insert → My Add-ins → Pi for Excel**. See [Microsoft's Mac instructions](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac).
 
 ### Windows
 
-You can try to install and run this on Windows — it might work!
+Excel on the web is simpler. For desktop, follow [Microsoft's Windows instructions](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/create-a-network-shared-folder-catalog-for-task-pane-and-content-add-ins) to register a dedicated network folder you control under **File → Options → Trust Center → Trust Center Settings → Trusted Add-in Catalogs**. Put the file there, restart Excel, then choose **Home → Add-ins → Advanced → Shared Folder → Pi for Excel**. On a managed computer, ask IT. **XML Expansion Packs** is not the add-in installer.
 
-1. Open Excel
-2. Go to **Insert → My Add-ins**
-3. Click **Upload My Add-in…**
-4. Select the `manifest.prod.xml` file you downloaded
-5. Click **Open Pi** in the ribbon
+## Connect a model and try it
 
-> ⚠️ Use **Upload My Add-in…** for `manifest.prod.xml`.
-> Do **not** import it via **Manage → XML Expansion Packs** — that is a legacy Excel path and can surface misleading certificate errors for Office add-in manifests.
+### OpenRouter or another API-key provider
 
-For more detail, see [Microsoft's guide for Windows](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-office-add-ins-for-testing).
+1. On Pi's welcome screen choose **OpenRouter**, or find it in **Settings → Model providers**. Create a key in [OpenRouter](https://openrouter.ai/settings/keys) if you don't have one.
+2. Paste the key into the provider's key field and save. Don't paste it into a chat or workbook.
+3. Pick a model. For an initial test with no model charges, choose an explicitly free model. A provider account or key does not make paid models free.
+4. In a blank workbook, ask **“What sheets do I have?”** Check that Pi names your sheet rather than relying on a generic greeting.
 
-### Excel on the Web (Office Online)
+Most API-key models do not need the optional proxy. If Pi says a particular OpenRouter model needs it, pick a different model or follow the proxy instructions below.
 
-> **Community-contributed — not officially tested.** These steps were provided by a contributor and may not match every Office 365 tenant. If something looks different, see [Microsoft's sideloading guide for Office on the web](https://learn.microsoft.com/en-us/office/dev/add-ins/testing/sideload-office-add-ins-for-testing#manually-sideload-an-add-in-to-office-on-the-web).
+### Ollama Cloud
 
-1. Open **[Excel (Web)](https://www.office.com/launch/excel)** in your browser  
-2. Select an existing workbook or create a new Excel file  
-3. In the **Home** tab (Start ribbon), click **Add-ins** on the right side  
-4. Click **More Add-ins**  
-5. Go to **My Add-ins**  
-6. Click **Manage My Add-ins**  
-7. Click **Upload My Add-in**  
-8. Upload the `manifest.prod.xml` file  
+You do not need to install Ollama to use its cloud service. Create an [Ollama API key](https://ollama.com/settings/keys), then choose the Ollama Cloud preset under custom gateways in Pi. Paste the key into the preset, enter a tool-capable cloud model ID, and save. The cloud service receives the prompts for that model and may have usage limits. See [Ollama’s comparison of local and cloud authentication](https://docs.ollama.com/api/authentication).
 
-> ⚠️ On Excel Web, the add-in can disappear after several days. If that happens, repeat the upload steps above.
+### Ollama on this computer
 
----
+1. [Install and open Ollama](https://ollama.com/download) and make sure a tool-capable model is downloaded on the same computer as Excel.
+2. In Pi, find the custom gateway settings and choose **Use Ollama on this computer**. Select or enter the installed model's exact name and save the gateway. Then choose its model in Pi.
+3. Leave the key field blank for a local Ollama server. For a remote OpenAI-compatible gateway that requires credentials, use its assigned HTTPS address and key instead.
 
-## 3) First-run check
-
-1. Open the taskpane (click the **Add-ins** button in the Home ribbon tab, then click **Pi for Excel**)
-2. Connect a provider (see below)
-3. Send a test prompt, e.g.:
-   - `What sheet am I currently on?`
-   - `Summarize my current selection`
-
-If you get a response, install is complete.
-
----
-
-## 4) Connect a provider
-
-### Recommended (easiest): API key
-
-For most users, API keys are the smoothest setup and usually do **not** need the proxy.
-
-1. In Pi, run `/login` (or use the welcome screen)
-2. Expand a provider row (OpenAI, Google Gemini, Anthropic, etc.)
-3. Paste your API key
-4. Click **Save**
+If your Excel host blocks access to a local app, use a supported desktop setup or an administrator-approved gateway. Don't expose Ollama to the internet or open it to every website.
 
 ### Custom OpenAI-compatible gateway (company or local)
 
@@ -197,7 +144,7 @@ PORT=3005 npx pi-for-excel-proxy
 
 ## Updates
 
-If you installed with `manifest.prod.xml`, Pi for Excel loads from a hosted URL and most updates are automatic.
+A hosted manifest loads the URL inside that file; it does not load a particular Git branch. To pick up updates at the same URL, close and reopen Pi.
 
 - Normal case: close/reopen Excel taskpane to pick up latest version.
 - Rare case (manifest changes): download the new `manifest.prod.xml` and upload it again in Excel.
@@ -210,10 +157,8 @@ If you installed with `manifest.prod.xml`, Pi for Excel loads from a hosted URL 
 - Re-open Excel and try again
 - Ensure you uploaded `manifest.prod.xml` (not the localhost dev manifest)
 
-### Windows says the manifest certificate is invalid / mentions XML Expansion Packs
-- Use **Insert → My Add-ins → Upload My Add-in…** instead of **Manage → XML Expansion Packs**
-- `manifest.prod.xml` is an Office add-in manifest, not a legacy Excel XML Expansion Pack
-- If you already tried the XML Expansion Packs path, close Excel and repeat the upload flow above
+### Windows mentions XML Expansion Packs
+- That is the wrong installer. Use the web upload or the Windows trusted add-in catalog described above.
 
 ### Taskpane opens but is blank
 - Your network may block `https://pi-for-excel.vercel.app`

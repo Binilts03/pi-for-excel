@@ -492,3 +492,29 @@ void test("a restarted runtime resolves custom providers and their credentials",
   assert.equal((await restarted.models.getAuth(gateway.providerName))?.auth.apiKey, "runtime-key");
   assert.ok(restarted.models.getModel(gateway.providerName, "runtime-model"));
 });
+
+void test("Ollama Cloud requires a key and stays separate from the keyless local gateway", async () => {
+  const store = new MemoryCustomProvidersStore();
+  const cloudInput = {
+    displayName: "Ollama Cloud",
+    endpointUrl: "https://ollama.com/v1/",
+    modelId: "fixture-cloud",
+    connectDirectly: true,
+  };
+  await assert.rejects(() => saveOpenAiGatewayConfig(store, cloudInput), /Ollama Cloud requires an API key/);
+  assert.deepEqual(await store.getAll(), []);
+  const cloud = await saveOpenAiGatewayConfig(store, { ...cloudInput, apiKey: "fixture-private-key" });
+  const local = await saveOpenAiGatewayConfig(store, {
+    displayName: "Ollama (local)",
+    endpointUrl: "http://127.0.0.1:11434/v1",
+    modelId: "fixture-local:7b",
+    connectDirectly: true,
+  });
+  const runtime = await restartGatewayRuntime(store);
+  assert.equal(runtime.providerRoute(cloud.providerName), "direct");
+  assert.equal(runtime.providerRoute(local.providerName), "direct");
+  assert.equal(runtime.models.getModel(cloud.providerName, cloud.modelId)?.baseUrl, "https://ollama.com/v1");
+  assert.equal(runtime.models.getModel(local.providerName, local.modelId)?.baseUrl, "http://127.0.0.1:11434/v1");
+  assert.equal((await runtime.models.getAuth(cloud.providerName))?.auth.apiKey, "fixture-private-key");
+  assert.equal((await runtime.models.getAuth(local.providerName))?.auth.apiKey, "pi-for-excel-keyless");
+});

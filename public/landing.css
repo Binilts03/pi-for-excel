@@ -444,33 +444,12 @@
     }
 
 
-    .os-toggle {
-      display: inline-flex;
-      background: oklch(0 0 0 / 0.04);
-      border-radius: 999px;
-      padding: 3px;
-      margin-bottom: 24px;
-      border: 1px solid var(--border-light);
-    }
-    .os-toggle button {
-      font-family: var(--font);
-      font-size: 13px;
-      font-weight: 500;
-      padding: 6px 16px;
-      border: none;
-      border-radius: 999px;
+    .setup-details summary {
       cursor: pointer;
-      background: transparent;
-      color: var(--muted);
-      transition: all 0.15s;
+      font-weight: 600;
     }
-    .os-toggle button.active {
-      background: white;
-      color: var(--fg);
-      box-shadow: 0 1px 4px oklch(0 0 0 / 0.08);
-    }
-    .os-panel { display: none; }
-    .os-panel.active { display: block; }
+    .setup-details[open] summary { margin-bottom: 12px; }
+    .setup-details code { overflow-wrap: anywhere; }
 
     .connect-option {
       padding: 20px 24px;

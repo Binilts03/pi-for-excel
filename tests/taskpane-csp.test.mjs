@@ -19,3 +19,13 @@ test("taskpane CSP allows blob module imports in script-src", async () => {
 
   assert.ok(scriptTokens.has("blob:"), "Missing blob: in CSP script-src");
 });
+
+test("taskpane CSP permits only explicit OpenRouter and Ollama endpoints", async () => {
+  const connectTokens = await readTaskpaneConnectSrcTokens();
+  for (const url of ["https://openrouter.ai", "https://ollama.com", "http://127.0.0.1:11434", "http://localhost:11434"]) {
+    assert.ok(connectTokens.has(url), `Missing ${url} in CSP connect-src`);
+  }
+  for (const source of ["*", "http:", "http://127.0.0.1:*", "http://localhost:*"]) {
+    assert.ok(!connectTokens.has(source), `Over-broad CSP connect-src source: ${source}`);
+  }
+});

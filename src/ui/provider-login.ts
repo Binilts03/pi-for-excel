@@ -218,6 +218,7 @@ export interface ProviderDef {
 export const ALL_PROVIDERS: ProviderDef[] = [
   { id: "openai", brand: "OpenAI (API)", desc: "provider.desc.api_key" },
   { id: "google", brand: "Google Gemini (API)", desc: "provider.desc.api_key" },
+  { id: "openrouter", brand: "OpenRouter", desc: "provider.desc.openrouter" },
   { id: "deepseek", brand: "DeepSeek" },
   { id: "mistral", brand: "Mistral" },
   { id: "groq", brand: "Groq" },
@@ -787,6 +788,15 @@ export function buildProviderRow(
     "provider login row template with escaped provider and localized text",
   );
 
+  if (id === "openrouter") {
+    const keys = document.createElement("a");
+    keys.className = "pi-link";
+    keys.href = "https://openrouter.ai/settings/keys";
+    keys.target = "_blank";
+    keys.rel = "noopener noreferrer";
+    keys.textContent = t("provider.openrouter_keys");
+    row.querySelector(".pi-login-detail")?.append(keys);
+  }
   const headerBtn = row.querySelector<HTMLButtonElement>(".pi-welcome-provider");
   if (!headerBtn) {
     throw new Error("Provider row header button not found");
