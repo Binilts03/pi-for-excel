@@ -86,7 +86,7 @@ void test("restore preview finds cells edited since Pi's change", async () => {
     now: () => 1_700_000_000_000,
     createId: () => "snap",
     applySnapshot: () => Promise.resolve({ values: [[]], formulas: [[]] }),
-    readRangeFormulas: () => Promise.resolve(current),
+    readRangeState: () => Promise.resolve({ values: current, formulas: current, literalFormulaCells: [] }),
   });
   await log.append({
     toolName: "write_cells",

@@ -250,8 +250,12 @@ function wrapTool<TParameters extends TSchema, TDetails>(
         if (approvedMutation && await contextProvider.getWorkbookId() !== contextWorkbookId) {
           throw new Error("The workbook changed after review. No change was applied; review again.");
         }
-        if (await executionPolicy.getExecutionMode?.() === "inspect") {
+        const currentMode = await executionPolicy.getExecutionMode?.();
+        if (currentMode === "inspect") {
           throw new Error("Inspect mode was selected before the edit ran. Nothing was changed.");
+        }
+        if (currentMode === "safe" && requirement === "confirm_mode" && !approvedMutation) {
+          throw new Error("Confirm mode was selected before the edit ran. Nothing was changed; request the edit again for review.");
         }
         throwIfAborted(signal, true);
         const window: WorkbookWriteWindow = {

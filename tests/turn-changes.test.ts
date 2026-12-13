@@ -17,7 +17,7 @@ void test("finished, stopped and failed receipts undo overlapping changes newest
       getWorkbookContext: () => Promise.resolve({ workbookId: "url_sha256:turn-test", workbookName: "Turn.xlsx", source: "document.url" }),
       createId: () => `backup-${++serial}`,
       now: () => serial,
-      readRangeFormulas: () => Promise.resolve([[value]]),
+      readRangeState: () => Promise.resolve({ values: [[value]], formulas: [[value]], literalFormulaCells: [] }),
       applySnapshot: (_address, values) => {
         assert.ok(Value.Check(Type.Array(Type.Array(Type.Number())), values));
         const before = value;

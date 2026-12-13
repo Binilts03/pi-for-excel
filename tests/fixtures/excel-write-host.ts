@@ -67,6 +67,7 @@ interface ListValidation { block: Block; allowed: string[] }
 interface Table { name: string; block: Block }
 
 export class FakeSheet {
+  readonly id = crypto.randomUUID();
   readonly name: string;
   readonly cells = new Map<string, Cell>();
   readonly merges: Merge[] = [];
@@ -277,6 +278,14 @@ export class FakeRange {
     return `${this.sheet.name}!${blockText(this.block)}`;
   }
 
+  get rowIndex(): number {
+    return this.block.top;
+  }
+
+  get columnIndex(): number {
+    return this.block.left;
+  }
+
   get rowCount(): number {
     return this.block.bottom - this.block.top + 1;
   }
@@ -483,6 +492,13 @@ export class FakeExcelHost {
     const sheet = this.sheets.get(name);
     if (!sheet) throw new Error(`No fake sheet ${name}`);
     return sheet;
+  }
+
+  replaceSheet(name: string): FakeSheet {
+    const replacement = new FakeSheet(this, name);
+    if (this.active.name === name) this.active = replacement;
+    this.sheets.set(name, replacement);
+    return replacement;
   }
 
   queueWrite(write: () => void): void {

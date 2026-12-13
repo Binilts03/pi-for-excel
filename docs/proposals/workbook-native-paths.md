@@ -21,3 +21,17 @@ Pi should make Excel the place users see and verify the work. The model can help
 Run the exact build in a disposable workbook. On each supported host, verify the workbook independently of the assistant reply. Cover a read-only inspection, an approved write, no unapproved changes, a stale proposal, a stale restore, and a typed Undo that preserves a formula-looking text cell and leading zeros. Record host version, build identity, and any unsupported operation.
 
 Use synthetic fixtures and separate live-host evidence from Chromium taskpane tests. Do not claim native Excel or WPS parity until each host has passed its own checks. See the [repository’s eval proposal](agent-evals.md).
+
+## Adversarial review: workbook behavior
+
+Reviewed the fork changes from `933939f` through `256f27b`. The regression tests below exercise the public tool or recovery-log interface with synthetic host responses.
+
+| Finding | Verification |
+| --- | --- |
+| A queued Auto write could still run after switching to Confirm. | The write is refused without touching the workbook. The user can request it again for review. |
+| A replacement worksheet with the same name and cell contents could inherit an edit approval. | Confirm binds writes and fills to the worksheet ID as well as the reviewed cells. Range Undo rechecks the worksheet ID and current formulas and native formula identity before writing. |
+| Range Undo could overwrite a post-review literal-to-formula edit when both readbacks looked identical. It also counted a number-to-text restore as zero changes. | Tests exercise an identical formula string and value with different native formula identity, and restore text `"42"` over numeric `42`. |
+| Search could report no matches on an incomplete host response or stringify an unexpected object. | Reject incomplete rectangles and malformed cells as they are read. The early-result regression still prevents eagerly reading all cells in a chunk. |
+| Reconciliation could report a perfect result when both inputs pointed to the same cells. | Refuse identical physical row, key and amount selections, even when the selected rectangles include different unused columns. |
+
+These checks do not prove live-host behavior or atomicity with coauthor edits. A range Undo rechecks the state captured during its preview, but older backup records do not provide typed historical evidence for every later-edit warning. Reconciliation can reject identical addresses; it cannot prove two separate sources are independent. Large or rich-cell workbooks, non-range restores, WPS, and live provider transport still need their own acceptance evidence.

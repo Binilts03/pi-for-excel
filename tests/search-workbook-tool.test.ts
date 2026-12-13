@@ -324,3 +324,19 @@ void test("secondary formula payload errors retry without skipping matches", asy
     () => createSearchWorkbookTool().execute("review", {query:"hit"}));
   assert.match(firstText(result), /Data!A10/);
 });
+
+void test("search fails instead of reporting complete results from a truncated host grid", async () => {
+  const result = await withSearchWorkbook([
+    { name: "Data", address: "Data!A1:B2", values: [["correct", "second cell"], ["missing second cell"]] },
+  ], () => createSearchWorkbookTool().execute("search-incomplete-values", { query: "missing target" }));
+  assert.equal(result.isError, true);
+  assert.match(firstText(result), /incomplete search grid/iu);
+});
+
+void test("search does not stringify a malformed host cell as a match", async () => {
+  const result = await withSearchWorkbook([
+    { name: "Data", address: "Data!A1", values: [[{ text: "not a primitive" }]] },
+  ], () => createSearchWorkbookTool().execute("search-malformed-cell", { query: "object" }));
+  assert.equal(result.isError, true);
+  assert.match(firstText(result), /invalid search grid/iu);
+});

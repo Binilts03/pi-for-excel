@@ -618,3 +618,21 @@ void test("write read-back failure leaves the mutation applied and reports verif
     assert.match(text(result), /before relying on it or retrying/iu);
   });
 });
+
+void test("write approval is invalidated when a replacement worksheet has the same name and cells", async () => {
+  const host = new FakeExcelHost();
+  host.sheet("Sheet1").set("A1", 8);
+  await withFakeExcel(host, async () => {
+    const tool = createWriteCellsTool(noBackups);
+    const plan = await tool.checkBeforeApproval?.("replaced-sheet", {
+      start_cell: "Sheet1!A1", values: [[9]], allow_overwrite: true,
+    });
+    assert.ok(plan && "review" in plan);
+    const replacement = host.replaceSheet("Sheet1");
+    replacement.set("A1", 8);
+    const result = await plan.runReviewed();
+    assert.equal(result.isError, true);
+    assert.match(text(result), /changed after review/u);
+    assert.equal(replacement.value("A1"), 8);
+  });
+});

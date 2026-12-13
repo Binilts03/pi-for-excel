@@ -5,7 +5,7 @@ import { buildCellWriteReview, sameReviewedCells } from "../src/tools/mutation/c
 import { classifySentValue, type WriteTargetInspection } from "../src/tools/mutation/range-write.ts";
 
 const base: WriteTargetInspection = {
-  sheetName: "Data", calculationMode: null, sheetProtected: false, targetUnlocked: true,
+  sheetName: "Data", sheetId: "data-id", calculationMode: null, sheetProtected: false, targetUnlocked: true,
   before: null, occupiedAddress: null, occupiedCount: 3, mergeConflicts: [], spillConflicts: [],
   tableNames: null, checkNotes: [],
 };

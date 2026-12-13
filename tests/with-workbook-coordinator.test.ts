@@ -723,3 +723,23 @@ void test("switching to Inspect while approval is pending refuses the queued edi
   await assert.rejects(() => wrapped.execute("late-approval", { range: "Sheet1!A1" }), /Inspect mode/u);
   assert.equal(executed, false);
 });
+
+void test("switching from Auto to Confirm before a queued write prevents an unapproved edit", async () => {
+  let mode: "yolo" | "safe" = "yolo";
+  let executed = false;
+  const wrapped = wrapSingleTool({
+    tool: makeTool("write_cells", () => {
+      executed = true;
+      return Promise.resolve({ content: [{ type: "text", text: "ran" }], details: { echo: "write" } });
+    }),
+    coordinator: new FakeCoordinator(),
+    contextProvider: {
+      ...createContextProvider("url_sha256:confirm"),
+      getWorkbookId: () => { mode = "safe"; return Promise.resolve("url_sha256:confirm"); },
+    },
+    mutationEvents: [], invalidatedWorkbookIds: [],
+    executionPolicy: { getExecutionMode: () => Promise.resolve(mode) },
+  });
+  await assert.rejects(() => wrapped.execute("auto-to-confirm", { range: "Sheet1!A1" }), /Confirm mode/u);
+  assert.equal(executed, false);
+});

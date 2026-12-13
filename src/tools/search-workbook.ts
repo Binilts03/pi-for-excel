@@ -9,6 +9,7 @@ import {
   excelRun,
   isResponsePayloadLimitMessage,
   qualifiedAddress,
+  type CellBlock,
 } from "../excel/helpers.js";
 import { readFormulaMask } from "../excel/formula-mask.js";
 import { getErrorMessage } from "../utils/errors.js";
@@ -68,6 +69,20 @@ const searchCellMatrixSchema = Type.Refine(
   (value) => Array.isArray(value) && value.every(Array.isArray),
   () => "search cell matrix must be an array of rows",
 );
+
+function checkedSearchGrid(grid: unknown, bounds: CellBlock): SearchCellValue[][] {
+  if (!Value.Check(searchCellMatrixSchema, grid)
+    || grid.length !== bounds.rowCount || grid.some((row) => row.length !== bounds.columnCount)) {
+    throw new Error("Excel returned an incomplete search grid.");
+  }
+  return grid;
+}
+
+function checkedSearchCell(cell: LoadedSearchCell): SearchCellValue {
+  if (cell === null || typeof cell === "string" || typeof cell === "boolean"
+    || (typeof cell === "number" && Number.isFinite(cell))) return cell;
+  throw new Error("Excel returned an invalid search grid cell.");
+}
 
 interface SearchMatch {
   sheet: string;
@@ -132,7 +147,7 @@ function buildContextPreview(
     const cells = [String(start.row + row)];
     const previewRow: SearchPreview["rows"][number] = [];
     for (let column = columnStart; column <= columnEnd; column++) {
-      const value = searchableValue(values[row]?.[column]) ?? "";
+      const value = searchableValue(checkedSearchCell(values[row]?.[column])) ?? "";
       const clipped = value.length > 20;
       const text = clipped ? `${value.substring(0, 20)}…` : value;
       cells.push(escapeMarkdownCell(text));
@@ -162,8 +177,8 @@ function searchLoadedRange(options: SearchRangeOptions): SearchRangeResult {
     const formulaRow = options.formulas[row] ?? [];
 
     for (let column = 0; column < valueRow.length; column += 1) {
-      const value = valueRow[column];
-      const formula = options.formulaMask?.[row * options.width + column] ? formulaRow[column] : undefined;
+      const value = checkedSearchCell(valueRow[column]);
+      const formula = options.formulaMask?.[row * options.width + column] ? checkedSearchCell(formulaRow[column]) : undefined;
       const target = options.searchFormulas
         ? (typeof formula === "string" && formula.startsWith("=") ? formula : null)
         : searchableValue(value);
@@ -317,7 +332,7 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
                 const probeMask = searchFormulas ? await readFormulaMask(context, chunk, bounds) : null;
                 if (searchFormulas && !probeMask) throw new Error("Formula search requires ExcelApi 1.9 or newer.");
                 if (!searchFormulas) await context.sync();
-                const searched = Value.Parse(searchCellMatrixSchema, searchFormulas ? chunk.formulas : chunk.values);
+                const searched = checkedSearchGrid(searchFormulas ? chunk.formulas : chunk.values, bounds);
                 const window = {
                   sheetName: sheet.name, searchRowStart: row - loadStart, searchRowEnd: row - loadStart + rows,
                   start: { col: used.columnIndex, row: bounds.rowIndex + 1 },
@@ -332,11 +347,11 @@ export function createSearchWorkbookTool(): AgentTool<typeof schema> {
                   if (searchFormulas) {
                     chunk.load("values");
                     await context.sync();
-                    other = Value.Parse(searchCellMatrixSchema, chunk.values);
+                    other = checkedSearchGrid(chunk.values, bounds);
                   } else if (typeof chunk.getSpecialCellsOrNullObject === "function") {
                     chunk.load("formulas");
                     formulaMask = await readFormulaMask(context, chunk, bounds);
-                    other = Value.Parse(searchCellMatrixSchema, chunk.formulas);
+                    other = checkedSearchGrid(chunk.formulas, bounds);
                   }
                   rangeResult = searchLoadedRange({
                     ...window, values: searchFormulas ? other : searched, formulas: searchFormulas ? searched : other, formulaMask,

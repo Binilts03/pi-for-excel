@@ -31,6 +31,8 @@ interface CountChangedCellsArgs {
   beforeFormulas: unknown[][];
   afterValues: unknown[][];
   afterFormulas: unknown[][];
+  beforeLiteralFormulaCells?: number[];
+  afterLiteralFormulaCells?: number[];
 }
 
 export interface RestoreWorkbookRecoverySnapshotDependencies {
@@ -259,6 +261,8 @@ export async function restoreWorkbookRecoverySnapshot(
     beforeFormulas: currentState.formulas,
     afterValues: snapshot.beforeValues,
     afterFormulas: snapshot.beforeFormulas,
+    ...(currentState.literalFormulaCells ? { beforeLiteralFormulaCells: currentState.literalFormulaCells } : {}),
+    ...(snapshot.literalFormulaCells ? { afterLiteralFormulaCells: snapshot.literalFormulaCells } : {}),
   });
 
   const inverseSnapshot = await dependencies.appendRangeSnapshot(

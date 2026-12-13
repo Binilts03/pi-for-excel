@@ -43,9 +43,7 @@ import {
   cloneGrid,
   gridStats,
   literalFormulaIndexes,
-  normalizeFormula,
   rangeRestoreMatches,
-  rowLength,
   toRangeRestoreValues,
   valueAt,
 } from "./recovery/grid.js";
@@ -174,6 +172,7 @@ export interface RestoreWorkbookRecoverySnapshotResult {
 }
 
 interface WorkbookRangeState {
+  sheetId?: string;
   values: unknown[][];
   formulas: unknown[][];
   literalFormulaCells?: number[];
@@ -206,7 +205,7 @@ interface WorkbookRecoveryLogDependencies {
     address: string,
     state: RecoveryChartState,
   ) => Promise<RecoveryChartApplyResult>;
-  readRangeFormulas: (address: string) => Promise<unknown[][]>;
+  readRangeState: (address: string) => Promise<WorkbookRangeState>;
 }
 
 export interface WorkbookRecoveryRestorePreview {
@@ -219,12 +218,30 @@ export interface WorkbookRecoveryRestorePreview {
 
 const LATER_EDITS_SAMPLE_SIZE = 3;
 
-async function defaultReadRangeFormulas(address: string): Promise<unknown[][]> {
+async function readRangeState(context: Excel.RequestContext, address: string): Promise<WorkbookRangeState & { range: Excel.Range }> {
+  const { range, sheet } = getRange(context, address);
+  sheet.load("id");
+  range.load("values,formulas,rowIndex,columnIndex,rowCount,columnCount");
+  await context.sync();
+  const values = cloneGrid(range.values);
+  const formulas = cloneGrid(range.formulas);
+  const ambiguous = ambiguousFormulaIndexes(values, formulas);
+  const literalFormulaCells = ambiguous.length
+    ? literalFormulaIndexes(ambiguous, await readFormulaMask(context, range, range))
+    : [];
+  if (!literalFormulaCells) throw new Error("Excel could not identify formula-like cells safely.");
+  if (!sheet.id) throw new Error("Excel could not identify the worksheet safely.");
+  return { values, formulas, literalFormulaCells, sheetId: sheet.id, range };
+}
+
+function reviewedRangeFingerprint(state: WorkbookRangeState): string {
+  return JSON.stringify([state.sheetId, state.formulas, state.literalFormulaCells ?? []]);
+}
+
+async function defaultReadRangeState(address: string): Promise<WorkbookRangeState> {
   return excelRun(async (context) => {
-    const { range } = getRange(context, address);
-    range.load("formulas");
-    await context.sync();
-    return cloneGrid(range.formulas);
+    const { range: _range, ...state } = await readRangeState(context, address);
+    return state;
   });
 }
 
@@ -247,21 +264,9 @@ function defaultCreateId(): string {
 
 async function defaultApplySnapshot(address: string, values: unknown[][], reviewedCells?: string): Promise<WorkbookRangeState> {
   return runMutation<WorkbookRangeState>(async (context) => {
-    const { range } = getRange(context, address);
-    range.load("values,formulas,rowIndex,columnIndex,rowCount,columnCount");
-    await context.sync();
-
-    const beforeValues = cloneGrid(range.values);
-    const beforeFormulas = cloneGrid(range.formulas);
-    if (reviewedCells !== undefined && JSON.stringify(beforeFormulas) !== reviewedCells) {
+    const { range, ...before } = await readRangeState(context, address);
+    if (reviewedCells !== undefined && reviewedRangeFingerprint(before) !== reviewedCells) {
       throw new Error("Cells changed after restore review. Nothing was restored. Review the backup again.");
-    }
-    const ambiguous = ambiguousFormulaIndexes(beforeValues, beforeFormulas);
-    const literalFormulaCells = ambiguous.length
-      ? literalFormulaIndexes(ambiguous, await readFormulaMask(context, range, range))
-      : [];
-    if (ambiguous.length && literalFormulaCells === undefined) {
-      throw new Error("The spreadsheet could not identify current formula-like cells for the inverse backup. Nothing was restored.");
     }
     range.values = values;
     await context.sync();
@@ -280,11 +285,7 @@ async function defaultApplySnapshot(address: string, values: unknown[][], review
       throw new Error(verificationError);
     }
 
-    return {
-      values: beforeValues,
-      formulas: beforeFormulas,
-      ...(literalFormulaCells ? { literalFormulaCells } : {}),
-    };
+    return before;
   });
 }
 
@@ -323,58 +324,30 @@ async function defaultApplyChartSnapshot(
   return applyChartState(address, state);
 }
 
-function serializeComparable(raw: unknown): string {
-  if (raw === null || raw === undefined || raw === "") return "";
-
-  if (typeof raw === "string") return raw;
-  if (typeof raw === "number") return Number.isNaN(raw) ? "NaN" : String(raw);
-  if (typeof raw === "boolean") return raw ? "true" : "false";
-  if (typeof raw === "bigint") return String(raw);
-  if (typeof raw === "symbol") return raw.description ?? "";
-  if (typeof raw === "function") return "[function]";
-
-  try {
-    return JSON.stringify(raw);
-  } catch {
-    return "[unserializable]";
-  }
-}
-
 function countChangedCells(args: {
   beforeValues: unknown[][];
   beforeFormulas: unknown[][];
   afterValues: unknown[][];
   afterFormulas: unknown[][];
+  beforeLiteralFormulaCells?: number[];
+  afterLiteralFormulaCells?: number[];
 }): number {
-  const rowCount = Math.max(
-    args.beforeValues.length,
-    args.beforeFormulas.length,
-    args.afterValues.length,
-    args.afterFormulas.length,
-  );
-
+  const before = gridStats(args.beforeValues, args.beforeFormulas);
+  const after = gridStats(args.afterValues, args.afterFormulas);
+  const beforeLiteral = new Set(args.beforeLiteralFormulaCells);
+  const afterLiteral = new Set(args.afterLiteralFormulaCells);
   let changedCount = 0;
-
-  for (let row = 0; row < rowCount; row += 1) {
-    const colCount = Math.max(
-      rowLength(args.beforeValues, row),
-      rowLength(args.beforeFormulas, row),
-      rowLength(args.afterValues, row),
-      rowLength(args.afterFormulas, row),
-    );
-
-    for (let col = 0; col < colCount; col += 1) {
-      const beforeValue = serializeComparable(valueAt(args.beforeValues, row, col));
-      const afterValue = serializeComparable(valueAt(args.afterValues, row, col));
-      const beforeFormula = normalizeFormula(valueAt(args.beforeFormulas, row, col));
-      const afterFormula = normalizeFormula(valueAt(args.afterFormulas, row, col));
-
-      if (beforeValue !== afterValue || beforeFormula !== afterFormula) {
-        changedCount += 1;
-      }
+  for (let row = 0; row < Math.max(before.rows, after.rows); row++) {
+    for (let col = 0; col < Math.max(before.cols, after.cols); col++) {
+      const oldValue = valueAt(args.beforeValues, row, col) ?? "";
+      const newValue = valueAt(args.afterValues, row, col) ?? "";
+      const oldFormula = valueAt(args.beforeFormulas, row, col) ?? "";
+      const newFormula = valueAt(args.afterFormulas, row, col) ?? "";
+      if (JSON.stringify(oldValue) !== JSON.stringify(newValue)
+        || JSON.stringify(oldFormula) !== JSON.stringify(newFormula)
+        || beforeLiteral.has(row * before.cols + col) !== afterLiteral.has(row * after.cols + col)) changedCount++;
     }
   }
-
   return changedCount;
 }
 
@@ -418,7 +391,7 @@ export class WorkbookRecoveryLog {
         dependencies.applyCommentThreadSnapshot ?? defaultApplyCommentThreadSnapshot,
       applyChartSnapshot:
         dependencies.applyChartSnapshot ?? defaultApplyChartSnapshot,
-      readRangeFormulas: dependencies.readRangeFormulas ?? defaultReadRangeFormulas,
+      readRangeState: dependencies.readRangeState ?? defaultReadRangeState,
     };
     this.scope = createRecoveryScopeResolver({
       getWorkbookContext: this.dependencies.getWorkbookContext,
@@ -828,11 +801,12 @@ export class WorkbookRecoveryLog {
     this.restoreReviews.set(preview, review);
     if ((snapshot.snapshotKind ?? "range_values") !== "range_values") return preview;
 
-    const current = await this.dependencies.readRangeFormulas(snapshot.address).catch(() => null);
+    const state = await this.dependencies.readRangeState(snapshot.address).catch(() => null);
+    const current = state?.formulas;
     const expected = after?.length ? after : snapshot.beforeFormulas;
-    if (!current || expected.length === 0 || current.length !== expected.length
+    if (!state || !current || expected.length === 0 || current.length !== expected.length
       || current.some((row, r) => row.length !== expected[r]?.length)) return preview;
-    review.cells = JSON.stringify(current);
+    review.cells = reviewedRangeFingerprint(state);
     if (!after?.length) return preview;
     preview.comparison = "checked";
     const { sheet, address } = parseRangeRef(snapshot.address);

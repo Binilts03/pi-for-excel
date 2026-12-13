@@ -25,7 +25,7 @@ void test("concurrent migration preserves ids and afterFormulas; migrated backup
     getStore: () => Promise.resolve(paneB),
     getWorkbookContext: () => Promise.resolve({ workbookId: "book-a", workbookName: "A.xlsx", source: "document.url" }),
     createId: () => "inverse", now: () => 2,
-    readRangeFormulas: () => Promise.resolve([[99, "changed"]]),
+    readRangeState: () => Promise.resolve({ values: [[99, "changed"]], formulas: [[99, "changed"]], literalFormulaCells: [] }),
     applySnapshot: (_address, values) => {
       applied = values;
       return Promise.resolve({ values: [[99, "changed"]], formulas: [[99, "changed"]] });

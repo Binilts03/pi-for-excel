@@ -108,6 +108,7 @@ export interface SpillConflict {
 
 export interface WriteTargetInspection {
   sheetName: string;
+  sheetId: string;
   calculationMode: string | null;
   sheetProtected: boolean;
   targetUnlocked: boolean;
@@ -154,7 +155,7 @@ export async function inspectWriteTarget(
   const small = cellCount(block) <= FULL_VERIFY_CELL_LIMIT;
   const checkNotes: string[] = [];
 
-  sheet.load("name");
+  sheet.load("name,id");
   sheet.protection.load("protected");
   target.format.protection.load("locked");
   const application = context.workbook.application;
@@ -260,6 +261,7 @@ export async function inspectWriteTarget(
 
   return {
     sheetName: sheet.name,
+    sheetId: sheet.id,
     calculationMode: application.calculationMode ?? null,
     sheetProtected: sheet.protection.protected,
     targetUnlocked: target.format.protection.locked === false,

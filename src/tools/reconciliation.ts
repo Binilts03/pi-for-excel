@@ -125,12 +125,19 @@ export async function reconcileRanges(left: Side | undefined, right: Side | unde
   return excelRun(async (context) => {
     signal?.throwIfAborted();
     const sheets = [a, b].map(({ side }) => context.workbook.worksheets.getItemOrNullObject(side.sheet));
-    sheets.forEach((sheet) => sheet.load("isNullObject"));
+    sheets.forEach((sheet) => sheet.load("id"));
     await context.sync();
     signal?.throwIfAborted();
     const [leftSheet, rightSheet] = sheets;
     if (!leftSheet || leftSheet.isNullObject || !rightSheet || rightSheet.isNullObject) {
       throw new Error("One or both reconciliation worksheets do not exist.");
+    }
+    const leftKeyColumns = new Set(a.side.key_columns.map((col) => a.block.columnIndex + col));
+    if (leftSheet.id && leftSheet.id === rightSheet.id
+      && a.block.rowIndex === b.block.rowIndex && a.block.rowCount === b.block.rowCount
+      && a.block.columnIndex + a.side.amount_column === b.block.columnIndex + b.side.amount_column
+      && b.side.key_columns.every((col) => leftKeyColumns.has(b.block.columnIndex + col))) {
+      throw new Error("Both sides select the same source cells. Choose distinct reconciliation inputs.");
     }
     const leftRange = leftSheet.getRange(a.address);
     const rightRange = rightSheet.getRange(b.address);

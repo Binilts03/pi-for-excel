@@ -264,7 +264,7 @@ void test("a restore that times out sends nothing more to Excel", async () => {
   let syncsReachingExcel = 0;
   let callback: Promise<unknown> | undefined;
   const range = { values: [[1]], formulas: [[1]], load: () => undefined };
-  const sheet = { getRange: () => range };
+  const sheet = { id: "timeout-sheet", load: () => undefined, getRange: () => range };
   const context = {
     workbook: { worksheets: { getItem: () => sheet, getActiveWorksheet: () => sheet } },
     sync: () => {
@@ -345,7 +345,7 @@ void test("restore preview distinguishes no later edits from missing or incomple
     getWorkbookContext: (): Promise<WorkbookContext> => Promise.resolve({
       workbookId: "url_sha256:target", workbookName: "Target.xlsx", source: "document.url",
     }),
-    readRangeFormulas: () => Promise.resolve(current),
+    readRangeState: () => Promise.resolve({ values: current, formulas: current, literalFormulaCells: [] }),
   });
   const args = { toolName: "write_cells", toolCallId: "compare", address: "Sheet1!A1", changedCount: 1, beforeValues: [["before"]], beforeFormulas: [["before"]] };
   const saved = await log.append({ ...args, afterFormulas: [["after"]] });
@@ -486,5 +486,57 @@ void test("an Excel restore mismatch keeps the original backup and does not clai
     assert.equal(sheet.value("A1"), 42);
     const [retained] = await log.listForCurrentWorkbook();
     assert.equal(retained?.id, snapshot.id);
+  });
+});
+
+void test("reviewed Undo refuses a text-to-formula change with identical displayed text", async () => {
+  const { FakeExcelHost, withFakeExcel } = await import("./fixtures/excel-write-host.ts");
+  const host = new FakeExcelHost();
+  const sheet = host.sheet("Sheet1");
+  const store = createInMemorySettingsStore();
+  const log = new WorkbookRecoveryLog({
+    getStore: () => Promise.resolve(store.recovery),
+    getWorkbookContext: (): Promise<WorkbookContext> => Promise.resolve({
+      workbookId: "url_sha256:typed-stale", workbookName: "Target.xlsx", source: "document.url",
+    }),
+  });
+  const backup = await log.append({
+    toolName: "write_cells", toolCallId: "stale-kind", address: "Sheet1!A1", changedCount: 1,
+    beforeValues: [[0]], beforeFormulas: [[0]], afterFormulas: [["=A2"]],
+  });
+  assert.ok(backup);
+  sheet.writeCell(0, 0, "'=A2");
+  sheet.evaluate = () => "=A2";
+  await withFakeExcel(host, async () => {
+    const preview = await log.previewRestore(backup.id);
+    sheet.set("A1", "=A2");
+    assert.equal(sheet.value("A1"), "=A2");
+    assert.equal(sheet.formula("A1"), "=A2");
+    await assert.rejects(() => log.restore(backup.id, {}, preview), /changed after restore review/iu);
+    assert.equal(sheet.formula("A1"), "=A2");
+    assert.ok(await log.read(backup.id));
+  });
+});
+
+void test("Undo counts restoring a numeric-looking text cell from a number", async () => {
+  const { FakeExcelHost, withFakeExcel } = await import("./fixtures/excel-write-host.ts");
+  const host = new FakeExcelHost();
+  host.sheet("Sheet1").set("A1", 42);
+  const store = createInMemorySettingsStore();
+  const log = new WorkbookRecoveryLog({
+    getStore: () => Promise.resolve(store.recovery),
+    getWorkbookContext: (): Promise<WorkbookContext> => Promise.resolve({
+      workbookId: "url_sha256:typed-count", workbookName: "Typed.xlsx", source: "document.url",
+    }),
+  });
+  const backup = await log.append({
+    toolName: "write_cells", toolCallId: "typed-restore", address: "Sheet1!A1", changedCount: 1,
+    beforeValues: [["42"]], beforeFormulas: [["42"]], afterFormulas: [[42]],
+  });
+  assert.ok(backup);
+  await withFakeExcel(host, async () => {
+    const result = await log.restore(backup.id);
+    assert.equal(host.sheet("Sheet1").value("A1"), "42");
+    assert.equal(result.changedCount, 1);
   });
 });

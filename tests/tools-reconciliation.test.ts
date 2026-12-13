@@ -70,3 +70,36 @@ void test("oversize/invalid ranges and WPS fail without invoking the Excel host"
   assert.equal(wps.isError, true);
   assert.match(JSON.stringify(wps.content), /not available on WPS/);
 });
+
+void test("reconciliation rejects the same source even if input ranges include different unused columns", async () => {
+  let reads = 0;
+  const source = {
+    id: "bank-sheet-id",
+    load() {},
+    isNullObject: false,
+    getRange: (address: string) => {
+      reads++;
+      return fakeRange(address.startsWith("A") ? [["unused", "INV-1", 800]] : [["INV-1", 800]]);
+    },
+  };
+  const old: unknown = Reflect.get(globalThis, "Excel");
+  Reflect.set(globalThis, "Excel", {
+    run: (callback: (context: object) => Promise<object>) => callback({
+      workbook: { worksheets: { getItemOrNullObject: () => source } },
+      sync: () => Promise.resolve(),
+    }),
+  });
+  try {
+    const result = await createGetWorkbookOverviewTool().execute("same-source", {
+      analysis: "reconcile",
+      left: { sheet: "Bank", range: "B5:C5", key_columns: [1], amount_column: 2 },
+      right: { sheet: "BANK", range: "A5:C5", key_columns: [2], amount_column: 3 },
+    });
+    assert.equal(result.isError, true);
+    assert.match(JSON.stringify(result.content), /same source cells/iu);
+    assert.equal(reads, 0);
+  } finally {
+    if (old === undefined) Reflect.deleteProperty(globalThis, "Excel");
+    else Reflect.set(globalThis, "Excel", old);
+  }
+});

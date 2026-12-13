@@ -65,7 +65,8 @@ export function buildCellWriteReview(
 export function sameReviewedCells(approved: WriteTargetInspection, current: WriteTargetInspection): boolean {
   const expected: ReviewSnapshot | null = approved.before;
   const actual: ReviewSnapshot | null = current.before;
-  return approved.sheetName === current.sheetName && expected !== null && actual !== null
+  return Boolean(approved.sheetId) && approved.sheetId === current.sheetId
+    && approved.sheetName === current.sheetName && expected !== null && actual !== null
     && expected.formulas.length === actual.formulas.length
     && expected.formulas.every((row, r) => row.length === actual.formulas[r]?.length && row.every((cell, c) =>
       cell === actual.formulas[r]?.[c] && expected.values[r]?.[c] === actual.values[r]?.[c]
