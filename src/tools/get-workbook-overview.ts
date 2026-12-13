@@ -1,5 +1,6 @@
 import { t } from "../language/index.js";
 import { Type, type Static } from "typebox";
+import { StringEnum } from "./string-enum.js";
 import { Value } from "typebox/value";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { blockAddress, excelRun, colToLetter, parseRangeRef, type ExcelRunOptions } from "../excel/helpers.js";
@@ -7,7 +8,7 @@ import { getErrorMessage } from "../utils/errors.js";
 import { cellValueGridSchema, formatAsMarkdownTable, formatDisplayedCell, textGridSchema } from "../utils/format.js";
 import { collectRangeState, parseBlock, renderRangeState } from "./sheet-state.js";
 
-import { buildFormulaPatternOverview } from "./formula-pattern-overview.js";
+import { buildInspectionOverview } from "./formula-pattern-overview.js";
 
 const PREVIEW_ROWS = 5;
 const PREVIEW_COLUMNS = 20;
@@ -29,8 +30,8 @@ function formulaCellAddresses(address: string, limit: number): string[] {
 }
 
 const schema = Type.Object({
-  range: Type.Optional(Type.String({ description: "Unqualified A1 range on the named sheet, for formula_patterns analysis only." })),
-  analysis: Type.Optional(Type.Literal("formula_patterns", { description: "Scan a bounded portion of the named Excel sheet for repeated runs and possible interruptions." })),
+  range: Type.Optional(Type.String({ description: "Unqualified A1 range on the named sheet, for formula_patterns or data_quality analysis. Required for data_quality." })),
+  analysis: Type.Optional(StringEnum(["formula_patterns", "data_quality"], { description: "Read-only bounded analysis: copied formula runs and possible interruptions, or data-quality candidates in an explicit range." })),
   sheet: Type.Optional(
     Type.String({
       description:
@@ -53,19 +54,21 @@ export function createGetWorkbookOverviewTool(): AgentTool<typeof schema> {
       "conversation or when you need to understand the workbook's structure " +
       "before reading specific ranges. Optionally pass a sheet name for detailed " +
       "sheet-level info including objects, tables, named ranges, and a data preview. " +
-      "With a sheet and analysis=formula_patterns, report copied formula runs and possible breaks without writing.",
+      "With a sheet and analysis=formula_patterns, report copied formula runs and possible breaks without writing. With a sheet, range and analysis=data_quality, report data-quality candidates without editing or returning raw values.",
     parameters: schema,
     execute: async (
       _toolCallId: string,
       params: Params,
+      signal?: AbortSignal,
     ): Promise<AgentToolResult<undefined>> => {
       try {
-        if (params.analysis === "formula_patterns") {
-          if (!params.sheet) throw new Error("Formula-pattern analysis requires a worksheet name.");
-          const text = await buildFormulaPatternOverview(params.sheet, params.range);
+        if (params.analysis) {
+          if (!params.sheet) throw new Error("Analysis requires a worksheet name.");
+          if (params.analysis === "data_quality" && !params.range) throw new Error("Data-quality analysis requires an explicit range.");
+          const text = await buildInspectionOverview(params.sheet, params.range, params.analysis, signal);
           return { content: [{ type: "text", text }], details: undefined };
         }
-        if (params.range) throw new Error("Range requires formula_patterns analysis.");
+        if (params.range) throw new Error("Range requires formula_patterns or data_quality analysis.");
         const text = params.sheet
           ? await buildSheetDetail(params.sheet)
           : (await Promise.all([buildOverview(), buildWorkbookStateNotes()])).join("");
@@ -76,7 +79,7 @@ export function createGetWorkbookOverviewTool(): AgentTool<typeof schema> {
       } catch (e) {
         return {
           content: [{ type: "text", text: `Error getting workbook overview: ${getErrorMessage(e)}` }],
-          ...(params.analysis === "formula_patterns" ? { isError: true } : {}),
+          ...(params.analysis || params.range ? { isError: true } : {}),
           details: undefined,
         };
       }
