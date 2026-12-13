@@ -4,7 +4,7 @@ Concise record of recent tool behavior choices to avoid regressions. Update this
 
 ## WPS registry seam and Phase 2 overrides (NEXSELL-370)
 - **Tool list:** keep `CORE_TOOL_NAMES` as the single ordered source of truth and keep core tool schemas/metadata stable across hosts.
-- **WPS Phase 2 override mechanism:** `host-selection.ts` owns `WPS_CORE_TOOL_EXECUTE_OVERRIDES`, a narrow execute-only map for WPS-backed core tools. Supported WPS tools are composed as `{ ...officeTool, execute: wpsExecute }`, so `name`/`label`/`description`/`parameters` remain byte-for-byte identical to the Office tool object for prompt-cache stability.
+- **WPS Phase 2 override mechanism:** `host-selection.ts` owns `WPS_CORE_TOOL_EXECUTE_OVERRIDES`, a narrow execute map for WPS-backed core tools. Host selection drops Office-specific prechecks and Stop hooks before composing the WPS override, so `name`/`label`/`description`/`parameters` remain byte-for-byte identical to the Office tool object for prompt-cache stability.
 - **Supported WPS core slice:** `get_workbook_overview`, `read_range`, and `write_cells` run against the synchronous WPS ET JSAPI. Other workbook tools keep the typed fail-fast wrapper.
 - **Local-only core tools:** `instructions`, `conventions`, and `skills` remain available because they operate on settings/skills storage. Workbook-scoped instructions use the WPS workbook identity when `ActiveWorkbook.FullName` is available.
 - **No backups on WPS:** `write_cells` preserves overwrite protection and read-back verification, but WPS automatic workbook backups/snapshots are not implemented. The WPS write result says this explicitly and sets recovery metadata to `not_available`; `workbook_history` remains fail-fast on WPS.

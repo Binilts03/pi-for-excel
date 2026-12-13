@@ -5,6 +5,8 @@ import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 
 import { colToLetter, parseCell } from "../src/excel/helpers.ts";
+import { withWorkbookCoordinator } from "../src/tools/with-workbook-coordinator.ts";
+import { createWorkbookCoordinator } from "../src/workbook/coordinator.ts";
 import { WpsHost } from "../src/host/wps-host.ts";
 import {
   getWpsActiveWorkbook,
@@ -507,4 +509,37 @@ void test("WPS host wiring keeps core metadata stable and registers execute_wps_
   const wpsToolNames = createAllTools({ hostKind: "wps" }).map((tool) => tool.name);
   assert.equal(officeToolNames.includes("execute_wps_js"), false);
   assert.equal(wpsToolNames.filter((name) => name === "execute_wps_js").length, 1);
+});
+
+void test("WPS Confirm mode uses generic approval and never calls the Office precheck", async () => {
+  const restore = installFakeWps(createFakeWpsApplication());
+  try {
+    const tools = createAllTools({ hostKind: "wps" });
+    const write = tools.find((tool) => tool.name === "write_cells");
+    const read = tools.find((tool) => tool.name === "read_range");
+    assert.ok(write && read);
+    let approved = false;
+    let approvalCount = 0;
+    const [wrapped] = withWorkbookCoordinator([write], createWorkbookCoordinator(), {
+      getWorkbookId: () => Promise.resolve("wps-fixture"),
+      getSessionId: () => "wps-fixture-session",
+    }, undefined, {
+      getExecutionMode: () => Promise.resolve("safe"),
+      requestToolApproval: () => { approvalCount++; return Promise.resolve(approved); },
+    });
+    assert.ok(wrapped);
+    const target = { start_cell: "Sheet1!D1", values: [[12]] };
+    await assert.rejects(() => wrapped.execute("wps-deny", target), /declined/u);
+    const blank = await read.execute("wps-blank", { range: "Sheet1!D1", mode: "csv" });
+    assert.doesNotMatch(firstText(blank), /12/u);
+    approved = true;
+    const result = await wrapped.execute("wps-allow", target);
+    assert.equal(approvalCount, 2);
+    assert.match(firstText(result), /Written to \*\*Sheet1!D1(?::D1)?\*\*/u);
+    assert.match(firstText(result), /WPS workbook backups are not implemented/u);
+    const checked = await read.execute("wps-verify", { range: "Sheet1!D1", mode: "csv" });
+    assert.match(firstText(checked), /12/u);
+  } finally {
+    restore();
+  }
 });

@@ -24,7 +24,7 @@ is separately verified.
 ## Phase 2 tool support matrix
 
 Core tools keep the same name, label, description, and parameter schema across
-hosts. On WPS, supported tools replace only the execute handler; unsupported
+hosts. On WPS, supported tools replace the execute handler and discard Office-only prechecks and Stop hooks; unsupported
 workbook tools fail fast with `UnsupportedHostToolError` instead of running an
 Office.js path.
 
@@ -32,7 +32,7 @@ Office.js path.
 |---|---|---|
 | `get_workbook_overview` | Supported | Sheets, visibility, used-range dimensions, active sheet, and selection. Headers, tables, named ranges, charts, PivotTables, shapes, and other object inventory are explicitly reported as not implemented yet. |
 | `read_range` | Supported | `compact`, `csv`, and `detailed` modes via WPS `Range.Value2`, `Formula`, and `NumberFormat`. If formula/format metadata is unavailable, the result includes an in-band WPS metadata note. |
-| `write_cells` | Supported | Values/formulas, overwrite protection, and read-back verification. **No WPS automatic backup is created**; the result and details report recovery as `not_available`. |
+| `write_cells` | Supported | Values/formulas, overwrite protection, and read-back verification. Confirm mode asks before writing, without the Excel-specific cell review table. **No WPS automatic backup is created**; the result and details report recovery as `not_available`. |
 | `instructions`, `conventions`, `skills` | Supported | Local/settings-backed tools; same behavior as Phase 1. Workbook-scoped instructions require the WPS workbook identity to be available. |
 | `execute_wps_js` | Supported on WPS only | Non-core escape hatch for direct synchronous WPS JSAPI code with `Application` in scope. Uses the same approval gate and JSON serialization policy as `execute_office_js`. |
 | `workbook_history` | Fail-fast | WPS workbook backups/snapshots are not implemented. |

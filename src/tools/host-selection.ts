@@ -10,7 +10,9 @@ import {
   executeWpsWriteCells,
 } from "./wps/workbook-tools.js";
 
-export type AnyHostSelectableTool = AgentTool<TSchema, unknown>;
+import type { ApprovalPrecheck, StopReporting } from "./with-workbook-coordinator.js";
+
+export type AnyHostSelectableTool = AgentTool<TSchema, unknown> & ApprovalPrecheck<TSchema, unknown> & StopReporting;
 
 const WPS_SUPPORTED_LOCAL_CORE_TOOL_NAMES = new Set<CoreToolName>([
   "instructions",
@@ -38,7 +40,13 @@ export function selectCoreToolForHost(
   if (hostKind === "wps") {
     const executeOverride = WPS_CORE_TOOL_EXECUTE_OVERRIDES[name];
     if (executeOverride) {
-      return { ...tool, execute: executeOverride };
+      const {
+        checkBeforeApproval: _officePrecheck,
+        alwaysCheckBeforeApproval: _officeAlwaysCheck,
+        reportsStop: _officeReportsStop,
+        ...metadata
+      } = tool;
+      return { ...metadata, execute: executeOverride };
     }
 
     if (isCoreToolUnsupportedOnWps(name)) {
