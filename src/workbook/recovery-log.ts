@@ -178,7 +178,7 @@ interface WorkbookRecoveryLogDependencies {
   getDocumentInstance: () => DocumentInstanceIdentity | null;
   now: () => number;
   createId: () => string;
-  applySnapshot: (address: string, values: unknown[][]) => Promise<WorkbookRangeState>;
+  applySnapshot: (address: string, values: unknown[][], reviewedCells?: string) => Promise<WorkbookRangeState>;
   applyFormatCellsSnapshot: (
     address: string,
     state: RecoveryFormatRangeState,
@@ -238,7 +238,7 @@ function defaultCreateId(): string {
   return `checkpoint_${Date.now().toString(36)}_${randomChunk}`;
 }
 
-async function defaultApplySnapshot(address: string, values: unknown[][]): Promise<WorkbookRangeState> {
+async function defaultApplySnapshot(address: string, values: unknown[][], reviewedCells?: string): Promise<WorkbookRangeState> {
   return runMutation<WorkbookRangeState>(async (context) => {
     const { range } = getRange(context, address);
     range.load("values,formulas");
@@ -246,7 +246,9 @@ async function defaultApplySnapshot(address: string, values: unknown[][]): Promi
 
     const beforeValues = cloneGrid(range.values);
     const beforeFormulas = cloneGrid(range.formulas);
-
+    if (reviewedCells !== undefined && JSON.stringify(beforeFormulas) !== reviewedCells) {
+      throw new Error("Cells changed after restore review. Nothing was restored. Review the backup again.");
+    }
     range.values = values;
     await context.sync();
 
@@ -363,6 +365,11 @@ function matchesWorkbook(snapshot: WorkbookRecoverySnapshot, workbookId: string)
 export class WorkbookRecoveryLog {
   private readonly dependencies: WorkbookRecoveryLogDependencies;
   private readonly scope: RecoveryScopeResolver;
+  private readonly restoreReviews = new WeakMap<WorkbookRecoveryRestorePreview, {
+    snapshotId: string;
+    workbookId: string;
+    cells?: string;
+  }>();
 
   constructor(dependencies: Partial<WorkbookRecoveryLogDependencies> = {}) {
     this.dependencies = {
@@ -700,6 +707,7 @@ export class WorkbookRecoveryLog {
   async restore(
     snapshotId: string,
     attribution: { turnId?: string; toolCallId?: string } = {},
+    reviewed?: WorkbookRecoveryRestorePreview,
   ): Promise<RestoreWorkbookRecoverySnapshotResult> {
     const snapshot = await this.read(snapshotId);
     if (!snapshot) {
@@ -709,6 +717,14 @@ export class WorkbookRecoveryLog {
     const scope = await this.scope.resolveForRead();
     if (!scope) {
       throw new Error("Current workbook identity is unavailable; cannot safely restore this snapshot.");
+    }
+
+    const review = reviewed && this.restoreReviews.get(reviewed);
+    if (reviewed && (!review || review.snapshotId !== snapshot.id || review.workbookId !== scope.workbookId)) {
+      throw new Error("The restore review no longer matches this workbook and backup. Nothing was restored; review again.");
+    }
+    if (review && (snapshot.snapshotKind ?? "range_values") === "range_values" && review.cells === undefined) {
+      throw new Error("Pi could not inspect the cells for this restore. Nothing was restored; review again.");
     }
 
     const inverse: { error: string | null } = { error: null };
@@ -727,7 +743,7 @@ export class WorkbookRecoveryLog {
       snapshot,
       scope,
       dependencies: {
-        applySnapshot: this.dependencies.applySnapshot,
+        applySnapshot: (address, values) => this.dependencies.applySnapshot(address, values, review?.cells),
         applyFormatCellsSnapshot: this.dependencies.applyFormatCellsSnapshot,
         applyModifyStructureSnapshot: this.dependencies.applyModifyStructureSnapshot,
         applyConditionalFormatSnapshot: this.dependencies.applyConditionalFormatSnapshot,
@@ -776,10 +792,18 @@ export class WorkbookRecoveryLog {
       laterEdits: null,
     };
     const after = snapshot.afterFormulas;
-    if ((snapshot.snapshotKind ?? "range_values") !== "range_values" || !after || after.length === 0) return preview;
+    const review: { snapshotId: string; workbookId: string; cells?: string } = {
+      snapshotId: snapshot.id, workbookId: scope.workbookId,
+    };
+    this.restoreReviews.set(preview, review);
+    if ((snapshot.snapshotKind ?? "range_values") !== "range_values") return preview;
 
     const current = await this.dependencies.readRangeFormulas(snapshot.address).catch(() => null);
-    if (!current || current.length !== after.length || current.some((row, r) => row.length !== after[r]?.length)) return preview;
+    const expected = after?.length ? after : snapshot.beforeFormulas;
+    if (!current || expected.length === 0 || current.length !== expected.length
+      || current.some((row, r) => row.length !== expected[r]?.length)) return preview;
+    review.cells = JSON.stringify(current);
+    if (!after?.length) return preview;
     preview.comparison = "checked";
     const { sheet, address } = parseRangeRef(snapshot.address);
     const start = parseCell(address.split(":")[0] ?? address);

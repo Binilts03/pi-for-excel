@@ -64,7 +64,7 @@ type RestoreResult = {
 interface WorkbookHistoryRecoveryLogLike {
   listForCurrentWorkbook(limit?: number): Promise<Array<Pick<RecoveryMetadata, "id">>>;
   pageForCurrentWorkbook(options?: RecoveryPageOptions): Promise<RecoveryPage>;
-  restore(snapshotId: string, attribution?: { turnId?: string; toolCallId?: string }): Promise<RestoreResult>;
+  restore(snapshotId: string, attribution?: { turnId?: string; toolCallId?: string }, reviewed?: WorkbookRecoveryRestorePreview): Promise<RestoreResult>;
   previewRestore(snapshotId: string): Promise<WorkbookRecoveryRestorePreview>;
   delete(snapshotId: string): Promise<boolean>;
   clearForCurrentWorkbook(): Promise<number>;
@@ -247,7 +247,7 @@ export function createWorkbookHistoryTool(
             };
           }
 
-          const restored = await log.restore(snapshotId, { ...recoveryTurn(attribution, toolCallId), toolCallId });
+          const restored = await log.restore(snapshotId, { ...recoveryTurn(attribution, toolCallId), toolCallId }, preview);
           const lines: string[] = [];
           lines.push(`✅ Restored backup \`${(restored.restoredSnapshotId)}\` (from ${age}) at **${restored.address}**.`);
           lines.push(`Changed item(s): ${restored.changedCount.toLocaleString()}.`);

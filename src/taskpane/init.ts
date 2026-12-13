@@ -617,15 +617,15 @@ export async function initTaskpane(opts: {
     return result;
   };
 
-  const restoreNotingTabs = async (snapshotId: string) => {
+  const restoreNotingTabs = async (preview: WorkbookRecoveryRestorePreview) => {
     const window: PiWriteWindow = {
-      toolCallId: `restore:${snapshotId}`,
+      toolCallId: `restore:${preview.id}`,
       startedAt: Date.now(),
       settledAt: Number.POSITIVE_INFINITY,
     };
     changeTracker.notePiWrite(window, { kind: "restore" });
     try {
-      const result = await workbookRecoveryLog.restore(snapshotId);
+      const result = await workbookRecoveryLog.restore(preview.id, {}, preview);
       window.address = result.address;
       return result;
     } finally {
@@ -653,7 +653,7 @@ export async function initTaskpane(opts: {
     })) return false;
 
     const restored = await runUserWorkbookOperation(
-      "workbook_history", () => restoreNotingTabs(preview.id),
+      "workbook_history", () => restoreNotingTabs(preview),
     );
     const address = restored.address;
     if (restored.inverseSnapshotError) {

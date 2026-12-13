@@ -357,3 +357,36 @@ void test("restore preview distinguishes no later edits from missing or incomple
   current = [[]];
   assert.equal((await log.previewRestore(saved.id)).comparison, "unavailable");
 });
+
+void test("a reviewed range restore refuses edits made after preview even when the summary looks unchanged", async () => {
+  const { FakeExcelHost, withFakeExcel } = await import("./fixtures/excel-write-host.ts");
+  const host = new FakeExcelHost();
+  const sheet = host.sheet("Sheet1");
+  const store = createInMemorySettingsStore();
+  const log = new WorkbookRecoveryLog({
+    getStore: () => Promise.resolve(store.recovery),
+    getWorkbookContext: (): Promise<WorkbookContext> => Promise.resolve({
+      workbookId: "url_sha256:target", workbookName: "Target.xlsx", source: "document.url",
+    }),
+  });
+  const backup = await log.append({
+    toolName: "write_cells", toolCallId: "stale-restore", address: "Sheet1!A1:A4", changedCount: 4,
+    beforeValues: [[0], [0], [0], [0]], beforeFormulas: [[0], [0], [0], [0]], afterFormulas: [[1], [2], [3], [4]],
+  });
+  assert.ok(backup);
+  [10, 20, 30, 40].forEach((value, index) => sheet.set(`A${index + 1}`, value));
+  await withFakeExcel(host, async () => {
+    const preview = await log.previewRestore(backup.id);
+    assert.equal(preview.laterEdits?.count, 4);
+    sheet.set("A4", 99);
+    const refreshed = await log.previewRestore(backup.id);
+    assert.deepEqual(refreshed.laterEdits, preview.laterEdits, "the edited cell is outside the summary sample");
+    await assert.rejects(() => log.restore(backup.id, {}, preview), /changed after restore review/iu);
+    assert.equal(sheet.value("A4"), 99);
+    assert.ok(await log.read(backup.id), "a rejected restore must not consume the backup");
+
+    const result = await log.restore(backup.id, {}, refreshed);
+    assert.ok(result.inverseSnapshotId);
+    assert.equal(sheet.value("A4"), 0);
+  });
+});
