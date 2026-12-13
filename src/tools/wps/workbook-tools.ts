@@ -433,6 +433,13 @@ export function executeWpsGetWorkbookOverview(
   rawParams: unknown,
 ): Promise<AgentToolResult<undefined>> {
   try {
+    if (typeof rawParams === "object" && rawParams !== null && "analysis" in rawParams && rawParams.analysis === "formula_patterns") {
+      return Promise.resolve({
+        content: [{ type: "text", text: "Formula-pattern analysis is not available on WPS." }],
+        details: undefined,
+        isError: true,
+      });
+    }
     const params = parseWorkbookOverviewParams(rawParams);
     const { app, workbook } = requireWpsWorkbook();
     const lines = params.sheet

@@ -12,7 +12,7 @@ Pi for Excel is an AI agent that lives inside Excel. It reads your workbook, mak
 
 | Tool | What it does |
 |---|---|
-| `get_workbook_overview` | Structural blueprint — sheets, headers, named ranges, tables, charts, pivots |
+| `get_workbook_overview` | Structural blueprint — sheets, headers, named ranges, tables, charts, pivots; optional read-only formula-pattern scan on a named Excel sheet |
 | `read_range` | Read cells in compact (markdown), CSV, or detailed (with formatting) mode |
 | `write_cells` | Write values/formulas with overwrite protection and auto-verification |
 | `fill_formula` | AutoFill a formula across a range (relative refs adjust automatically) |
