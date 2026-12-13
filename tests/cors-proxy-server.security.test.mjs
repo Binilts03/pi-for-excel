@@ -11,6 +11,7 @@ import { evaluateTargetHostPolicy } from "../scripts/proxy-target-policy.mjs";
 
 const ORIGIN = DEV_BASE_URL;
 const PROXY_SCRIPT_PATH = new URL("../scripts/cors-proxy-server.mjs", import.meta.url).pathname;
+const ENTERPRISE_UPSTREAM_FIXTURE = new URL("./fixtures/proxy-enterprise-upstream.mjs", import.meta.url).href;
 
 async function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -49,10 +50,10 @@ async function stopChild(child) {
   await exited.catch(() => {});
 }
 
-async function startProxy(extraEnv = {}) {
+async function startProxy(extraEnv = {}, preload) {
   const port = await getFreePort();
 
-  const child = spawn(process.execPath, [PROXY_SCRIPT_PATH], {
+  const child = spawn(process.execPath, [...(preload ? ["--import", preload] : []), PROXY_SCRIPT_PATH], {
     env: {
       ...process.env,
       HOST: "127.0.0.1",
@@ -306,8 +307,32 @@ test("proxy default allowlist includes supported OAuth and web search providers"
   }
 });
 
+function startEnterpriseProxy(extraEnv = {}) {
+  return startProxy({
+    ALLOW_ALL_TARGET_HOSTS: "0",
+    ALLOWED_TARGET_HOSTS: "",
+    PI_TEST_UPSTREAM_ERROR: "0",
+    ...extraEnv,
+  }, ENTERPRISE_UPSTREAM_FIXTURE);
+}
+
 test("proxy allows GitHub enterprise OAuth-style endpoints on custom domains by default", async (t) => {
-  const proxy = await startProxy();
+  const proxy = await startEnterpriseProxy();
+  t.after(async () => {
+    await proxy.stop();
+  });
+
+  const target = encodeURIComponent("https://ghe.example.invalid/login/device/code");
+  const response = await fetch(`http://127.0.0.1:${proxy.port}/?url=${target}`, {
+    headers: { Origin: ORIGIN },
+  });
+
+  assert.equal(response.status, 503);
+  assert.equal(await response.text(), "fixture OAuth upstream");
+});
+
+test("proxy returns 502 for a GitHub enterprise OAuth transport failure", async (t) => {
+  const proxy = await startEnterpriseProxy({ PI_TEST_UPSTREAM_ERROR: "1" });
   t.after(async () => {
     await proxy.stop();
   });
@@ -318,15 +343,11 @@ test("proxy allows GitHub enterprise OAuth-style endpoints on custom domains by 
   });
 
   assert.equal(response.status, 502);
-  const text = await response.text();
-  assert.match(text, /Proxy error/);
-  assert.doesNotMatch(text, /blocked_target_not_allowlisted/);
+  assert.equal(await response.text(), "Proxy error: fixture transport failure");
 });
 
 test("explicit ALLOWED_TARGET_HOSTS keeps enterprise-path host checks strict", async (t) => {
-  const proxy = await startProxy({
-    ALLOWED_TARGET_HOSTS: "api.openai.com",
-  });
+  const proxy = await startEnterpriseProxy({ ALLOWED_TARGET_HOSTS: "api.openai.com" });
   t.after(async () => {
     await proxy.stop();
   });
