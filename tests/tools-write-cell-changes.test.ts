@@ -246,6 +246,7 @@ void test("fill_formula over a range too large to read back reports the fill ins
 
     assert.equal(result.isError, undefined, text(result));
     assert.equal(result.details.verification, "sampled");
+    assert.equal(result.details.verificationOutcome, "partial");
     assert.equal(host.sheet("Big").formula("F60001"), "=C60001*E60001");
     assert.match(text(result), /bottom-right `=C60001\*E60001`/u);
     assert.match(text(result), /No backup: this change covers 60,000 cells.*clearing it undoes the change/u);
@@ -536,6 +537,7 @@ void test("reviewed writes use Excel read-back rather than the approved preview 
     });
     assert.ok(plan && "review" in plan);
     const result = await plan.runReviewed();
+    assert.equal(result.details.verificationOutcome, "matched");
     assert.equal(result.details.changes?.sample[0]?.afterValue, "2");
     assert.equal(result.details.changes?.sample[0]?.afterFormula, "=Z1");
     assert.equal(host.sheet("Sheet1").value("B1"), true);
@@ -557,4 +559,62 @@ void test("direct formula verification identifies different formula text even wh
   const { classifySentValue, diffWrittenGrid } = await import("../src/tools/mutation/range-write.js");
   const verification = diffWrittenGrid({startRow:1,startCol:0,rowCount:1,columnCount:1}, () => classifySentValue("=A2"), [[10]], [["=A3"]]);
   assert.deepEqual(verification.altered, [{address:"A1",sent:"=A2",got:'"=A3"'}]);
+});
+
+void test("a fill with the correct seed but different formulas reports a verification mismatch", async () => {
+  const host = new FakeExcelHost();
+  const sheet = host.sheet("Sheet1");
+  [5, 0, 0].forEach((value, index) => sheet.set(`A${index + 1}`, value));
+  host.afterWriteSync = () => { sheet.set("B2", "=A2*3"); sheet.set("B3", "=A3+0"); };
+  await withFakeExcel(host, async () => {
+    const result = await createFillFormulaTool().execute("wrong-fill", { range: "Sheet1!B1:B3", formula: "=A1*2" });
+    assert.equal(sheet.value("B2"), 0);
+    assert.equal(sheet.value("B3"), 0);
+    assert.equal(result.isError, true, text(result));
+    assert.equal(result.details.verificationOutcome, "mismatch");
+    assert.match(text(result), /B2.*=A2\*3/u);
+    assert.match(text(result), /B3.*=A3\+0/u);
+  });
+});
+
+void test("direct formula write reports a mismatch without claiming nothing was written", async () => {
+  const host = new FakeExcelHost();
+  const sheet = host.sheet("Sheet1");
+  sheet.set("A1", 10);
+  sheet.set("A2", 10);
+  host.afterWriteSync = () => { sheet.set("B1", "=A2"); };
+  await withFakeExcel(host, async () => {
+    const result = await createWriteCellsTool(noBackups).execute("wrong-formula", { start_cell: "Sheet1!B1", values: [["=A1"]] });
+    assert.equal(sheet.value("B1"), 10);
+    assert.equal(result.isError, true, text(result));
+    assert.equal(result.details.verificationOutcome, "mismatch");
+    assert.match(text(result), /before retrying/iu);
+  });
+});
+
+void test("literal equals-prefixed text cannot satisfy a requested formula", async () => {
+  const host = new FakeExcelHost();
+  const sheet = host.sheet("Sheet1");
+  host.afterWriteSync = () => { sheet.writeCell(0, 1, "'=A1"); };
+  await withFakeExcel(host, async () => {
+    const result = await createWriteCellsTool(noBackups).execute("literal-formula", { start_cell: "Sheet1!B1", values: [["=A1"]] });
+    assert.equal(sheet.value("B1"), "=A1");
+    assert.equal(sheet.formula("B1"), "");
+    assert.equal(result.isError, true, text(result));
+    assert.equal(result.details.verificationOutcome, "mismatch");
+  });
+});
+
+void test("write read-back failure leaves the mutation applied and reports verification unavailable", async () => {
+  const host = new FakeExcelHost();
+  host.afterWriteSync = () => {
+    host.failSync = { at: host.syncCount + 1, error: new Error("fixture read-back failed") };
+  };
+  await withFakeExcel(host, async () => {
+    const result = await createWriteCellsTool(noBackups).execute("readback-failure", { start_cell: "Sheet1!B1", values: [[12]] });
+    assert.equal(host.sheet("Sheet1").value("B1"), 12);
+    assert.equal(result.isError, true);
+    assert.equal(result.details.verificationOutcome, "unavailable");
+    assert.match(text(result), /before relying on it or retrying/iu);
+  });
 });

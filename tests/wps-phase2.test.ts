@@ -520,12 +520,19 @@ void test("WPS Confirm mode uses generic approval and never calls the Office pre
     assert.ok(write && read);
     let approved = false;
     let approvalCount = 0;
+    let workbookId: string | null = "wps-fixture";
+    let switchOnApproval = false;
     const [wrapped] = withWorkbookCoordinator([write], createWorkbookCoordinator(), {
-      getWorkbookId: () => Promise.resolve("wps-fixture"),
+      getWorkbookId: () => Promise.resolve(workbookId),
+      requireWorkbookIdentityForApproval: true,
       getSessionId: () => "wps-fixture-session",
     }, undefined, {
       getExecutionMode: () => Promise.resolve("safe"),
-      requestToolApproval: () => { approvalCount++; return Promise.resolve(approved); },
+      requestToolApproval: () => {
+        approvalCount++;
+        if (switchOnApproval) workbookId = "wps-other";
+        return Promise.resolve(approved);
+      },
     });
     assert.ok(wrapped);
     const target = { start_cell: "Sheet1!D1", values: [[12]] };
@@ -539,6 +546,16 @@ void test("WPS Confirm mode uses generic approval and never calls the Office pre
     assert.match(firstText(result), /WPS workbook backups are not implemented/u);
     const checked = await read.execute("wps-verify", { range: "Sheet1!D1", mode: "csv" });
     assert.match(firstText(checked), /12/u);
+
+    switchOnApproval = true;
+    const otherTarget = { start_cell: "Sheet1!D2", values: [[99]] };
+    await assert.rejects(() => wrapped.execute("wps-switched", otherTarget), /workbook changed after review/iu);
+    const unchanged = await read.execute("wps-after-switch", { range: "Sheet1!D2", mode: "csv" });
+    assert.doesNotMatch(firstText(unchanged), /99/u);
+
+    workbookId = null;
+    await assert.rejects(() => wrapped.execute("wps-unidentified", otherTarget), /workbook identity is unavailable/iu);
+    assert.equal(approvalCount, 3, "no approval can authorize a WPS workbook with no identity");
   } finally {
     restore();
   }

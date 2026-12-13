@@ -23,6 +23,7 @@ import {
   inspectWriteTarget,
   sampledChanges,
   verifyWrittenRange,
+  readBackOutcome,
   writeBlockFromAddress,
   type SentGrid,
   type WriteBlock,
@@ -167,6 +168,7 @@ export function createFillFormulaTool(attribution: RecoveryAttribution = {}): Ag
           const verification = await verifyWrittenRange(context, sheet, block, sent, {
             calculationMode: inspection.calculationMode,
             sentFormulas: true,
+            fillPattern: true,
             sentEmptyCount: 0,
             tablesBefore: inspection.tableNames,
             sentChars: params.formula.length * block.rowCount * block.columnCount,
@@ -241,7 +243,7 @@ export function createFillFormulaTool(attribution: RecoveryAttribution = {}): Ag
             "It was not verified because Stop was pressed; read the range before relying on it.",
         }],
         details: {
-          kind: "fill_formula", blocked: false, address: fullAddr, verification: "failed", stopped: true,
+          kind: "fill_formula", blocked: false, address: fullAddr, verification: "failed", verificationOutcome: "unavailable", stopped: true,
           writtenCount: block.rowCount * block.columnCount,
         },
       }
@@ -251,9 +253,10 @@ export function createFillFormulaTool(attribution: RecoveryAttribution = {}): Ag
         content: [{
           type: "text",
           text: `Filled formula across **${fullAddr}**, but the result could not be read back to verify it: ${outcome.verifyError}\n\n` +
-            "Read the range before relying on it.",
+            "Read the range before relying on it or retrying.",
         }],
-        details: { kind: "fill_formula", blocked: false, address: fullAddr, verification: "failed" },
+        details: { kind: "fill_formula", blocked: false, address: fullAddr, verification: "failed", verificationOutcome: "unavailable" },
+        isError: true,
       };
 
     if (signal?.aborted && !outcome.stopped) appendMutationResultNote(toolResult, STOPPED_AFTER_CHANGE_NOTE);
@@ -349,11 +352,15 @@ function formatFilled(
   const qualify = (address: string): string => qualifiedAddress(inspection.sheetName, address);
   const lines: string[] = [];
   const notFilled = verification.notWrittenCount;
+  const verificationOutcome = readBackOutcome(verification);
   const totalCells = block.rowCount * block.columnCount;
 
   lines.push(notFilled > 0
     ? `⚠️ **Partly filled** **${fullAddr}** (${block.rowCount}×${block.columnCount}): ${notFilled} of ${totalCells} cell(s) did not get the formula.`
     : `Filled formula across **${fullAddr}** (${block.rowCount}×${block.columnCount})`);
+  if (verificationOutcome === "mismatch") {
+    lines[0] += " Read-back found a mismatch. Inspect the range before retrying.";
+  }
   lines.push(`**Formula pattern:** \`${formula}\``);
 
   const formulas = verification.formulas;
@@ -405,10 +412,11 @@ function formatFilled(
       formulaErrorCount: verification.formulaErrorCount,
       changes,
       verification: verification.mode,
+      verificationOutcome,
       ...(notFilled > 0 ? { notWrittenCount: notFilled } : {}),
       ...(invalidCount > 0 ? { invalidCount } : {}),
       ...(verification.manualCalculation ? { calculationMode: verification.manualCalculation } : {}),
     },
-    ...(notFilled > 0 ? { isError: true } : {}),
+    ...(verificationOutcome === "mismatch" ? { isError: true } : {}),
   };
 }

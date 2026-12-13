@@ -206,7 +206,7 @@ class FakeAreas {
   readonly isNullObject: boolean;
   readonly address: string;
   readonly cellCount: number;
-  readonly areas: { items: Array<{ address: string; rowCount: number; columnCount: number }> };
+  readonly areas: { load: (properties?: string) => void; items: Array<{ address: string; rowIndex: number; columnIndex: number; rowCount: number; columnCount: number }> };
 
   constructor(sheetName: string, blocks: Block[]) {
     this.isNullObject = blocks.length === 0;
@@ -214,8 +214,11 @@ class FakeAreas {
     this.cellCount = blocks.reduce((total, block) =>
       total + (block.bottom - block.top + 1) * (block.right - block.left + 1), 0);
     this.areas = {
+      load: () => {},
       items: blocks.map((block) => ({
         address: `${sheetName}!${colName(block.left)}${block.top + 1}`,
+        rowIndex: block.top,
+        columnIndex: block.left,
         rowCount: block.bottom - block.top + 1,
         columnCount: block.right - block.left + 1,
       })),
@@ -449,7 +452,7 @@ export class FakeRange {
       if (type === "Formulas" && valueType === "Errors") {
         return cell !== undefined && cell.formula !== "" && typeof cell.value === "string" && cell.value.startsWith("#");
       }
-      return false;
+      return type === "Formulas" && Boolean(cell?.formula);
     });
     return new FakeAreas(this.sheet.name, matches.map(({ row, col }) => ({ top: row, bottom: row, left: col, right: col })));
   }

@@ -19,6 +19,7 @@ import { mutationTargetSchema, requireExplicitMutationTarget } from "./mutation/
 
 export interface WorkbookCoordinatorContextProvider {
   getWorkbookId: () => Promise<string | null>;
+  requireWorkbookIdentityForApproval?: boolean;
   getSessionId: () => string;
 }
 
@@ -188,6 +189,7 @@ function wrapTool<TParameters extends TSchema, TDetails>(
 
     throwIfAborted(signal, mode !== "read");
 
+    let approvedMutation = false;
     let runReviewed: ((signal?: AbortSignal) => Promise<AgentToolResult<TDetails>>) | undefined;
     let requirement = getToolApprovalRequirement(tool.name, params);
     const executionMode = requirement === "none"
@@ -204,6 +206,9 @@ function wrapTool<TParameters extends TSchema, TDetails>(
       if (checked && "refused" in checked) return checked.refused;
       if (checked && "unbackableCellCount" in checked) requirement = "irreversible";
       if (requirement === "always" || requirement === "irreversible" || (requirement === "confirm_mode" && executionMode === "safe")) {
+        if (mode !== "read" && contextProvider.requireWorkbookIdentityForApproval && contextWorkbookId === null) {
+          throw new Error("Workbook identity is unavailable. Save the workbook before approving this change.");
+        }
         if (!executionPolicy.requestToolApproval) {
           throw new Error("This action requires explicit user approval, but confirmation UI is unavailable.");
         }
@@ -222,6 +227,7 @@ function wrapTool<TParameters extends TSchema, TDetails>(
         if (!approved) throw new Error(requirement === "confirm_mode"
           ? "The user declined this workbook change when asked (Confirm mode)."
           : "The user declined this action when asked.");
+        approvedMutation = mode !== "read";
         if (checked && "runReviewed" in checked) runReviewed = checked.runReviewed;
       }
     }
@@ -239,6 +245,10 @@ function wrapTool<TParameters extends TSchema, TDetails>(
       context,
       async () => {
         throwIfAborted(signal, true);
+        if (approvedMutation && await contextProvider.getWorkbookId() !== contextWorkbookId) {
+          throw new Error("The workbook changed after review. No change was applied; review again.");
+        }
+        throwIfAborted(signal, true);
         const window: WorkbookWriteWindow = {
           toolCallId,
           toolName: tool.name,
@@ -251,9 +261,6 @@ function wrapTool<TParameters extends TSchema, TDetails>(
           console.warn("[pi] Workbook write observer failed:", getErrorMessage(error));
         }
         try {
-          if (runReviewed && await contextProvider.getWorkbookId() !== contextWorkbookId) {
-            throw new Error("The workbook changed after review. No change was applied; review again.");
-          }
           const work = runReviewed ? runReviewed(signal) : tool.execute(toolCallId, params, signal, onUpdate);
           return await (tool.reportsStop ? work : settleOnStop(work, signal, "write"));
         } finally {

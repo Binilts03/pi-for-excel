@@ -33,6 +33,7 @@ import {
   hasVerificationProblems,
   inspectWriteTarget,
   verifyWrittenRange,
+  readBackOutcome,
   backupUnavailable,
   replacedFormulas,
   sampledChanges,
@@ -648,7 +649,7 @@ function formatWritten(
         text: formatStoppedAfterWrite(fullAddr, block),
       }],
       details: {
-        kind: "write_cells", blocked: false, address: fullAddr, verification: "failed", stopped: true,
+        kind: "write_cells", blocked: false, address: fullAddr, verification: "failed", verificationOutcome: "unavailable", stopped: true,
         writtenCount: block.rowCount * block.columnCount,
       },
     };
@@ -659,15 +660,17 @@ function formatWritten(
       content: [{
         type: "text",
         text: `Written to **${fullAddr}** ${size}, but the result could not be read back to verify it: ${outcome.verifyError}\n\n` +
-          "Read the range before relying on it.",
+          "Read the range before relying on it or retrying.",
       }],
-      details: { kind: "write_cells", blocked: false, address: fullAddr, verification: "failed" },
+      details: { kind: "write_cells", blocked: false, address: fullAddr, verification: "failed", verificationOutcome: "unavailable" },
+      isError: true,
     };
   }
 
   const verification = outcome.verification;
   const lines: string[] = [];
   const notWritten = verification.notWrittenCount;
+  const verificationOutcome = readBackOutcome(verification);
   const totalCells = block.rowCount * block.columnCount;
   if (notWritten > 0) {
     lines.push(`⚠️ **Partly written** to **${fullAddr}** ${size}: ${notWritten} of ${totalCells} cell(s) do not hold the value sent.`);
@@ -675,6 +678,9 @@ function formatWritten(
     lines.push(`Written to **${fullAddr}** ${size}`);
   }
 
+  if (verificationOutcome === "mismatch") {
+    lines[0] += " Read-back found a mismatch. Inspect the range before retrying.";
+  }
   const problems = formatVerificationProblems(verification, qualify);
   if (problems.length > 0) {
     lines.push("");
@@ -732,6 +738,7 @@ function formatWritten(
     formulaErrorCount: verification.formulaErrorCount,
     changes,
     verification: verification.mode,
+    verificationOutcome,
     ...(notWritten > 0 ? { notWrittenCount: notWritten } : {}),
     ...(verification.converted.length > 0 ? { convertedCount: verification.converted.length } : {}),
     ...(invalidCount > 0 ? { invalidCount } : {}),
@@ -742,6 +749,6 @@ function formatWritten(
   return {
     content: [{ type: "text", text: lines.join("\n") }],
     details,
-    ...(notWritten > 0 ? { isError: true } : {}),
+    ...(verificationOutcome === "mismatch" ? { isError: true } : {}),
   };
 }

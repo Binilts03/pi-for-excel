@@ -54,6 +54,7 @@ const mutationDetailsProperties = {
   changes: Type.Optional(workbookCellChangeSummarySchema),
   recovery: Type.Optional(recoveryCheckpointDetailsSchema),
   verification: Type.Optional(StringEnum(["full", "sampled", "failed"])),
+  verificationOutcome: Type.Optional(StringEnum(["matched", "mismatch", "partial", "warnings", "unavailable"])),
   notWrittenCount: Type.Optional(Type.Number()),
   convertedCount: Type.Optional(Type.Number()),
   formulasReplacedCount: Type.Optional(Type.Number()),

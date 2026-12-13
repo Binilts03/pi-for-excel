@@ -1109,6 +1109,7 @@ export async function initTaskpane(opts: {
         workbookCoordinator,
         {
           getWorkbookId: resolveWorkbookId,
+          requireWorkbookIdentityForApproval: spreadsheetHost.kind === "wps",
           getSessionId: () => runtimeAgent?.sessionId ?? runtimeSessionId,
         },
         {
@@ -1148,7 +1149,7 @@ export async function initTaskpane(opts: {
               ...(details ? { details } : {}),
               note: deletesBackups ? t("approval.note.deleteBackups")
                 : irreversible ? t("approval.note.irreversible") : request.cellReview ? t("approval.review.verify") : t("approval.note.confirmMode"),
-              allowForTurn: request.reason === "confirm_mode" && !request.cellReview,
+              allowForTurn: request.reason === "confirm_mode" && !request.cellReview && spreadsheetHost.kind !== "wps",
               ...(irreversible ? { secondaryApproval: {
                 label: t("approval.fullBackupFirst"),
                 onApprove: backUpBeforeChange,

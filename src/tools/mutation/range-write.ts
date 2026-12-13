@@ -1,3 +1,4 @@
+import { readFormulaMask } from "../../excel/formula-mask.js";
 import { isExcelError } from "../../utils/format.js";
 import {
   cellAddress,
@@ -345,8 +346,7 @@ function sentPreview(cell: SentCell): string {
   }
 }
 
-function isEmptyCell(value: CellScalar, formula: CellScalar): boolean {
-  const hasFormula = typeof formula === "string" && formula.startsWith("=");
+function isEmptyCell(value: CellScalar, hasFormula: boolean): boolean {
   return !hasFormula && (value === null || value === undefined || value === "");
 }
 
@@ -363,27 +363,27 @@ function roundTripsAsNumber(text: string, value: number): boolean {
 
 type CellOutcome = "ok" | "not_written" | "converted" | "altered";
 
-function compareCell(sent: SentCell, value: CellScalar, formula: CellScalar): CellOutcome {
+function compareCell(sent: SentCell, value: CellScalar, formula: CellScalar, hasFormula: boolean): CellOutcome {
   switch (sent.kind) {
     case "skip":
       return "ok";
     case "empty":
-      return isEmptyCell(value, formula) ? "ok" : "not_written";
+      return isEmptyCell(value, hasFormula) ? "ok" : "not_written";
     case "formula":
-      if (typeof formula !== "string" || !formula.startsWith("=")) return "not_written";
+      if (!hasFormula || typeof formula !== "string" || !formula.startsWith("=")) return "not_written";
       return sent.exact && formula !== sent.formula ? "altered" : "ok";
     case "text": {
-      if (isEmptyCell(value, formula)) return "not_written";
+      if (isEmptyCell(value, hasFormula)) return "not_written";
       if (typeof value === "string") return value === sent.text ? "ok" : "altered";
       if (typeof value === "number" && !sent.literal && roundTripsAsNumber(sent.text, value)) return "ok";
       if (typeof value === "boolean" && !sent.literal && sent.text.trim().toUpperCase() === String(value).toUpperCase()) return "ok";
       return "converted";
     }
     case "number":
-      if (isEmptyCell(value, formula)) return "not_written";
+      if (isEmptyCell(value, hasFormula)) return "not_written";
       return typeof value === "number" && numbersMatch(value, sent.value) ? "ok" : "altered";
     case "boolean":
-      if (isEmptyCell(value, formula)) return "not_written";
+      if (isEmptyCell(value, hasFormula)) return "not_written";
       return value === sent.value ? "ok" : "altered";
   }
 }
@@ -402,6 +402,8 @@ function diffRows(
   values: CellScalar[][],
   formulas: CellScalar[][],
   into: DiffAccumulator,
+  formulaMask?: Uint8Array | null,
+  fill?: { pattern: string; r1c1: CellScalar[][] },
 ): void {
   for (let r = 0; r < values.length; r += 1) {
     const valueRow = values[r] ?? [];
@@ -411,16 +413,27 @@ function diffRows(
       const formula = formulas[r]?.[c];
       const sentCell = sent(row, c);
       const address = cellAt(block, row, c);
-      if (isExcelError(value)) {
+      const hasFormula = formulaMask
+        ? formulaMask[r * block.columnCount + c] === 1
+        : typeof formula === "string" && formula.startsWith("=");
+      if (hasFormula && isExcelError(value)) {
         into.formulaErrors.push({
           address,
           error: value,
           ...(typeof formula === "string" && formula.startsWith("=") ? { formula } : {}),
         });
       }
-      const outcome = compareCell(sentCell, value, formula);
+      const unexpectedFormula = formulaMask && hasFormula && sentCell.kind !== "formula"
+        && sentCell.kind !== "empty" && sentCell.kind !== "skip";
+      let outcome = unexpectedFormula ? "altered" : compareCell(sentCell, value, formula, hasFormula);
+      const comparePattern = fill && sentCell.kind === "formula" && !sentCell.exact && outcome === "ok";
+      if (comparePattern && fill.r1c1[r]?.[c] !== fill.pattern) outcome = "altered";
       if (outcome === "ok") continue;
-      const issue: CellIssue = { address, sent: sentPreview(sentCell), got: preview(sentCell.kind === "formula" && outcome === "altered" ? formula : value) };
+      const issue: CellIssue = {
+        address,
+        sent: comparePattern ? `${fill.pattern} (R1C1 pattern)` : sentPreview(sentCell),
+        got: preview(hasFormula && outcome === "altered" ? formula : value),
+      };
       if (outcome === "not_written") into.notWritten.push(issue);
       else if (outcome === "converted") into.converted.push(issue);
       else into.altered.push(issue);
@@ -463,6 +476,7 @@ export interface VerifyOptions {
   sentEmptyCount: number;
   tablesBefore: string[] | null;
   sentChars: number;
+  fillPattern?: true;
 }
 
 const FULL_VERIFY_CHAR_LIMIT = 1_500_000;
@@ -510,39 +524,53 @@ export async function verifyWrittenRange(
   const tablesAfter = options.tablesBefore ? target.getTables(false) : null;
   tablesAfter?.load("items/name");
 
+  let pattern: string | undefined;
+  const readProperties = options.fillPattern ? "values,formulas,formulasR1C1" : "values,formulas";
+  const readRows = async (range: Excel.Range, rowOffset: number, rowCount: number) => {
+    const values = toCellGrid(range.values);
+    const formulas = toCellGrid(range.formulas);
+    const hasShape = (grid: CellScalar[][]) => grid.length === rowCount && grid.every((row) => row.length === block.columnCount);
+    if (!hasShape(values) || !hasShape(formulas)) throw new Error("Excel returned an incomplete read-back grid.");
+    const mask = await readFormulaMask(context, range, {
+      rowIndex: block.startRow - 1 + rowOffset, columnIndex: block.startCol, rowCount, columnCount: block.columnCount,
+    });
+    if (!mask && options.sentFormulas) throw new Error("Excel could not confirm which cells contain formulas.");
+    const r1c1 = options.fillPattern ? toCellGrid(range.formulasR1C1) : null;
+    if (r1c1 && !hasShape(r1c1)) throw new Error("Excel returned an incomplete R1C1 formula grid.");
+    if (r1c1 && rowOffset === 0 && mask?.[0] === 1) {
+      const seed = r1c1[0]?.[0];
+      if (typeof seed !== "string" || !seed.startsWith("=")) throw new Error("Excel did not return an R1C1 seed formula.");
+      pattern = seed;
+    }
+    diffRows(block, sent, rowOffset, values, formulas, acc, mask, r1c1 && pattern ? { pattern, r1c1 } : undefined);
+    return { rowOffset, values, formulas };
+  };
+
   if (cellCount(block) <= FULL_VERIFY_CELL_LIMIT && options.sentChars <= FULL_VERIFY_CHAR_LIMIT) {
-    target.load("values,formulas");
+    target.load(readProperties);
     await context.sync();
-    const values = toCellGrid(target.values);
-    const formulas = toCellGrid(target.formulas);
+    const { values, formulas } = await readRows(target, 0, block.rowCount);
     verification.values = values;
     verification.formulas = formulas;
-    diffRows(block, sent, 0, values, formulas, acc);
     verification.notWrittenCount = acc.notWritten.length;
     verification.formulaErrorCount = acc.formulaErrors.length;
   } else {
     verification.mode = "sampled";
     const sampleRowCount = Math.max(1, Math.min(block.rowCount, Math.floor(SAMPLE_CELLS_PER_END / block.columnCount)));
     const head = sheet.getRange(blockAddress(block, 0, sampleRowCount));
-    head.load("values,formulas");
+    head.load(readProperties);
     const tailOffset = Math.max(sampleRowCount, block.rowCount - sampleRowCount);
     const tailRows = block.rowCount - tailOffset;
     const tail = tailRows > 0 ? sheet.getRange(blockAddress(block, tailOffset, tailRows)) : null;
-    tail?.load("values,formulas");
+    tail?.load(readProperties);
     const errorCells = target.getSpecialCellsOrNullObject("Formulas", "Errors");
     errorCells.load("address,cellCount");
     const blankCells = target.getSpecialCellsOrNullObject("Blanks");
     blankCells.load("address,cellCount");
     await context.sync();
 
-    const headRows = { rowOffset: 0, values: toCellGrid(head.values), formulas: toCellGrid(head.formulas) };
-    diffRows(block, sent, 0, headRows.values, headRows.formulas, acc);
-    verification.sampleRows.push(headRows);
-    if (tail) {
-      const tailSample = { rowOffset: tailOffset, values: toCellGrid(tail.values), formulas: toCellGrid(tail.formulas) };
-      diffRows(block, sent, tailOffset, tailSample.values, tailSample.formulas, acc);
-      verification.sampleRows.push(tailSample);
-    }
+    verification.sampleRows.push(await readRows(head, 0, sampleRowCount));
+    if (tail) verification.sampleRows.push(await readRows(tail, tailOffset, tailRows));
 
     const sampledErrors = acc.formulaErrors.length;
     const scannedErrors = errorCells.isNullObject ? 0 : errorCells.cellCount;
@@ -758,6 +786,12 @@ export function formatVerificationNotes(verification: WriteVerification): string
     lines.push(`ℹ️ Verification is partial: the range is too large to read back in one call, so I ${verification.scopeNote}`);
   }
   return lines;
+}
+
+export function readBackOutcome(verification: WriteVerification): "mismatch" | "partial" | "warnings" | "matched" {
+  if (verification.notWrittenCount > 0 || verification.altered.length > 0) return "mismatch";
+  if (verification.mode === "sampled") return "partial";
+  return hasVerificationProblems(verification) ? "warnings" : "matched";
 }
 
 export function hasVerificationProblems(verification: WriteVerification): boolean {
