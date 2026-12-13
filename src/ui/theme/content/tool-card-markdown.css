@@ -30,6 +30,41 @@
   padding: 3px 8px;
 }
 
+.pi-tool-card__markdown[data-tool-name="search_workbook"] .pi-md-table-wrap {
+  max-height: 18rem;
+  overflow: auto;
+}
+
+.pi-tool-card__markdown[data-tool-name="search_workbook"] table {
+  width: max-content;
+  min-width: 100%;
+}
+
+.pi-tool-card__markdown[data-tool-name="search_workbook"] td {
+  min-width: 6ch;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pi-tool-card__markdown[data-tool-name="search_workbook"] th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.pi-tool-card__markdown[data-tool-name="search_workbook"] tr > :first-child {
+  position: sticky;
+  left: 0;
+  min-width: auto;
+  background: var(--background);
+}
+
+.pi-tool-card__markdown[data-tool-name="search_workbook"] th:first-child {
+  z-index: 2;
+}
+
 .pi-tool-card__plain-text {
   font-family: var(--font-sans);
   font-size: var(--text-sm);

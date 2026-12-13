@@ -1159,7 +1159,7 @@ export function renderToolCardBody(
           : json.isJson
             ? html`<code-block .code=${json.formatted} language="json"></code-block>`
             : useMarkdown
-              ? html`<div class="pi-tool-card__markdown"><markdown-block .content=${humanizedText || t("messages.noOutput")}></markdown-block></div>`
+              ? html`<div class="pi-tool-card__markdown" data-tool-name=${toolName}><markdown-block .content=${humanizedText || t("messages.noOutput")}></markdown-block></div>`
               : html`<div class="pi-tool-card__plain-text">${humanizedText || t("messages.noOutput")}</div>`}
         ${renderImages(images)}
         ${renderChartImageDetails(details, images.length > 0)}
